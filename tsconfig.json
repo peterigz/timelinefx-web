@@ -5,6 +5,11 @@
 		"moduleResolution": "Bundler",
 		"lib": ["ES2022", "DOM", "DOM.Iterable"],
 		"types": ["@webgpu/types"],
+		"paths": {
+			"timelinefx-web": ["./src/index.ts"],
+			"timelinefx-web/webgpu": ["./src/webgpu/index.ts"],
+			"timelinefx-web/three": ["./src/three/index.ts"]
+		},
 		"strict": true,
 		"noUnusedLocals": true,
 		"noUnusedParameters": true,
