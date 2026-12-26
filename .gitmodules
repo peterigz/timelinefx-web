@@ -1,0 +1,3 @@
+[submodule "TimelineFXLib"]
+	path = TimelineFXLib
+	url = https://github.com/peterigz/timelinefxlib.git

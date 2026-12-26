@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>TimelineFX for Three.js WebGPU — Live Showcase</title>
+	<style>
+		* { box-sizing: border-box; margin: 0; padding: 0; }
+		html, body {
+			width: 100%;
+			height: 100%;
+			overflow: hidden;
+			background: #0a0d14;
+			color: #e8eef8;
+			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+			-webkit-font-smoothing: antialiased;
+		}
+		#app {
+			position: fixed;
+			inset: 0;
+		}
+		canvas {
+			display: block;
+			width: 100%;
+			height: 100%;
+		}
+		.hud-top {
+			position: fixed;
+			top: 14px;
+			left: 14px;
+			right: 14px;
+			display: flex;
+			align-items: flex-start;
+			justify-content: space-between;
+			gap: 12px;
+			pointer-events: none;
+			z-index: 10;
+		}
+		.pill {
+			pointer-events: auto;
+			background: rgba(12, 16, 26, 0.78);
+			border: 1px solid rgba(255, 255, 255, 0.12);
+			border-radius: 10px;
+			padding: 9px 14px;
+			backdrop-filter: blur(10px);
+			font-size: 12.5px;
+			line-height: 1.45;
+			box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+		}
+		.title-row {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			font-weight: 600;
+			font-size: 13.5px;
+			margin-bottom: 2px;
+		}
+		.badge {
+			font-size: 10.5px;
+			font-weight: 600;
+			padding: 1px 6px;
+			border-radius: 999px;
+			background: rgba(96, 165, 250, 0.18);
+			border: 1px solid rgba(96, 165, 250, 0.45);
+			color: #93c5fd;
+		}
+		.muted { color: #94a3b8; }
+		.controls-panel {
+			pointer-events: auto;
+			width: 268px;
+			background: rgba(12, 16, 26, 0.84);
+			border: 1px solid rgba(255, 255, 255, 0.12);
+			border-radius: 12px;
+			padding: 12px 14px;
+			backdrop-filter: blur(12px);
+			font-size: 12.5px;
+			box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+		}
+		.panel-header {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			margin-bottom: 10px;
+			font-weight: 600;
+		}
+		.panel-toggle {
+			background: transparent;
+			border: 1px solid rgba(255, 255, 255, 0.16);
+			color: #cbd5e1;
+			border-radius: 6px;
+			padding: 2px 8px;
+			font-size: 11px;
+			cursor: pointer;
+		}
+		.panel-body {
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+		}
+		.panel-body.collapsed { display: none; }
+		.toggle-row {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 8px;
+			cursor: pointer;
+			user-select: none;
+		}
+		.toggle-row input {
+			accent-color: #60a5fa;
+			width: 15px;
+			height: 15px;
+			cursor: pointer;
+		}
+		.slider-row {
+			display: flex;
+			flex-direction: column;
+			gap: 4px;
+		}
+		.slider-label {
+			display: flex;
+			justify-content: space-between;
+			color: #cbd5e1;
+		}
+		.slider-row input[type="range"] {
+			width: 100%;
+			accent-color: #60a5fa;
+		}
+		.button-grid {
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+			gap: 6px;
+			margin-top: 2px;
+		}
+		.btn {
+			background: rgba(59, 130, 246, 0.18);
+			border: 1px solid rgba(96, 165, 250, 0.35);
+			color: #e0f2fe;
+			border-radius: 7px;
+			padding: 6px 8px;
+			font-size: 11.5px;
+			font-weight: 500;
+			cursor: pointer;
+			transition: background 0.15s ease;
+		}
+		.btn:hover { background: rgba(59, 130, 246, 0.32); }
+		.btn.full { grid-column: 1 / -1; }
+		.divider {
+			height: 1px;
+			background: rgba(255, 255, 255, 0.09);
+			margin: 2px 0;
+		}
+		.links {
+			display: flex;
+			justify-content: space-between;
+			font-size: 11px;
+		}
+		.links a {
+			color: #93c5fd;
+			text-decoration: none;
+		}
+		.links a:hover { text-decoration: underline; }
+		.hint-bar {
+			position: fixed;
+			bottom: 14px;
+			left: 50%;
+			transform: translateX(-50%);
+			pointer-events: none;
+			z-index: 10;
+		}
+		#fallback {
+			position: fixed;
+			inset: 0;
+			display: none;
+			align-items: center;
+			justify-content: center;
+			padding: 28px;
+			text-align: center;
+			background: radial-gradient(circle at center, #141c2e 0%, #090c12 100%);
+			z-index: 50;
+		}
+		.fallback-card {
+			max-width: 520px;
+			background: rgba(15, 23, 42, 0.9);
+			border: 1px solid rgba(255, 255, 255, 0.14);
+			border-radius: 14px;
+			padding: 24px 28px;
+			line-height: 1.6;
+		}
+		.fallback-card h2 { font-size: 18px; margin-bottom: 10px; }
+		.fallback-card p { color: #cbd5e1; font-size: 14px; }
+	</style>
+</head>
+<body>
+	<div id="app"></div>
+	<div class="hud-top">
+		<div class="pill" id="status-pill">
+			<div class="title-row">
+				<span>TimelineFX &times; Three.js WebGPU</span>
+				<span class="badge" id="mode-badge">HDR + Bloom</span>
+			</div>
+			<div id="stats-line" class="muted">Initialising WebGPU &amp; WASM SIMD128...</div>
+		</div>
+		<div class="controls-panel" id="controls-panel">
+			<div class="panel-header">
+				<span>Showcase Controls</span>
+				<button class="panel-toggle" id="panel-toggle" type="button">Hide</button>
+			</div>
+			<div class="panel-body" id="panel-body"></div>
+		</div>
+	</div>
+	<div class="hint-bar">
+		<div class="pill muted">Click floor: burst + shockwave &middot; Drag: orbit &middot; Wheel: zoom &middot; Space: sparks &middot; L: reload 2nd lib &middot; B: bloom</div>
+	</div>
+	<div id="fallback">
+		<div class="fallback-card">
+			<h2>WebGPU Unavailable</h2>
+			<p id="fallback-text">TimelineFX requires a browser with WebGPU enabled (Chrome, Edge, Firefox, or Safari).</p>
+		</div>
+	</div>
+	<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
