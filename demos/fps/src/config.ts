@@ -254,8 +254,8 @@ export interface AudioSoundSpec {
 }
 
 export const AUDIO_SOUND_SPECS: readonly AudioSoundSpec[] = [
-	{ path: "./assets/audio/Machine_Gun.mp3",        gain: 0.25, pitchVariation: 0.05, minDistance: 0.0,  maxDistance: 0.0,  rolloff: 0.00, voiceCount: 8, spatialised: false },
-	{ path: "./assets/audio/Machine_Gun_Impact.mp3", gain: 0.85, pitchVariation: 0.20, minDistance: 12.0, maxDistance: 32.0, rolloff: 1.00, voiceCount: 8, spatialised: true  },
+	{ path: "./assets/audio/Machine_Gun.mp3",        gain: 0.35, pitchVariation: 0.05, minDistance: 0.0,  maxDistance: 0.0,  rolloff: 0.00, voiceCount: 8, spatialised: false },
+	{ path: "./assets/audio/Machine_Gun_Impact.mp3", gain: 0.55, pitchVariation: 0.20, minDistance: 8.0,  maxDistance: 32.0, rolloff: 1.00, voiceCount: 8, spatialised: true  },
 	{ path: "./assets/audio/Plasma_gun.mp3",         gain: 0.30, pitchVariation: 0.05, minDistance: 0.0,  maxDistance: 0.0,  rolloff: 0.00, voiceCount: 6, spatialised: false },
 	{ path: "./assets/audio/Plasma_Impact.mp3",      gain: 0.40, pitchVariation: 0.08, minDistance: 6.0,  maxDistance: 38.0, rolloff: 1.00, voiceCount: 8, spatialised: true  },
 	{ path: "./assets/audio/Rocket_Launcher.mp3",    gain: 0.35, pitchVariation: 0.04, minDistance: 0.0,  maxDistance: 0.0,  rolloff: 0.00, voiceCount: 4, spatialised: false },
