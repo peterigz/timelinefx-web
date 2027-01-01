@@ -1,5 +1,7 @@
 import type { TfxShaderEntryPoint } from "../generated/wgslShaders.js";
 import type { ViewLight } from "../core/types.js";
+import type { TimelineFXAtlasManager } from "./TimelineFXAtlasManager.js";
+import type { TimelineFXWebGPURenderer } from "./TimelineFXWebGPURenderer.js";
 
 export interface TimelineFXUniforms {
 	view: Float32Array;
@@ -11,6 +13,7 @@ export interface TimelineFXUniforms {
 	updateTime: number;
 	cameraPosition: [number, number, number];
 	light: ViewLight;
+	softDistance: number;
 }
 
 export interface TimelineFXRenderTargetConfig {
@@ -18,10 +21,40 @@ export interface TimelineFXRenderTargetConfig {
 	depthFormat: GPUTextureFormat | null;
 	sampleCount?: number;
 	depthCompare?: GPUCompareFunction;
+	depthSampleView?: GPUTextureView | null;
+}
+
+export interface TimelineFXSoftPassTarget extends TimelineFXRenderTargetConfig {
+	colorView: GPUTextureView;
+	resolveTarget?: GPUTextureView;
+	width: number;
+	height: number;
+}
+
+export interface TimelineFXDepthCollisionKeyMode {
+	bounce: number;
+	friction: number;
+}
+
+export interface TimelineFXDepthCollisionOptions {
+	enabled: boolean;
+	groundHeight?: number;
+	defaultBounce?: number;
+	defaultFriction?: number;
+	keyModes?: Record<number, TimelineFXDepthCollisionKeyMode>;
+}
+
+export interface TimelineFXCollisionDepthSource {
+	depthSampleView: GPUTextureView | null;
+	width: number;
+	height: number;
+	depthCompare?: GPUCompareFunction;
 }
 
 export interface TimelineFXWebGPURendererOptions {
 	shaders?: Partial<Record<TfxShaderEntryPoint, string>>;
+	atlas?: TimelineFXAtlasManager;
+	sharedFrom?: TimelineFXWebGPURenderer;
 }
 
 export function createDefaultViewLight(): ViewLight {
@@ -51,6 +84,7 @@ export function createTimelineFXUniforms(): TimelineFXUniforms {
 		timerLerp: 0,
 		updateTime: 1000 / 60,
 		cameraPosition: [0, 0, 0],
-		light: createDefaultViewLight()
+		light: createDefaultViewLight(),
+		softDistance: 0
 	};
 }

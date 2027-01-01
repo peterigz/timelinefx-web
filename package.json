@@ -53,9 +53,10 @@
 		"build:shaders": "node scripts/pack-shaders.mjs",
 		"build:wasm": "node scripts/build-wasm.mjs",
 		"build:lib": "tsc -p tsconfig.build.json && node scripts/copy-wasm-to-dist.mjs",
-		"build:demo": "vite build",
+		"build:demo": "vite build && vite build --config demos/fps/vite.config.ts",
 		"build": "npm run build:wasm && npm run build:lib && npm run build:demo",
 		"dev": "vite",
+		"dev:fps": "vite --config demos/fps/vite.config.ts",
 		"preview": "vite preview",
 		"test": "node --test tests/*.test.mjs"
 	},

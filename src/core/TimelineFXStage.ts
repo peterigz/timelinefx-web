@@ -239,6 +239,19 @@ export class TimelineFXStage {
 		this.mod._tfx_web_SoftExpireAll(this.handleId);
 	}
 
+	getRibbonCount(): number {
+		return this.mod._tfx_web_GetRibbonCount(this.handleId);
+	}
+
+	get globalForcesEnabled(): boolean {
+		return this.mod._tfx_web_GetStageGlobalForcesEnabled(this.handleId) !== 0;
+	}
+
+	setGlobalForcesEnabled(enabled: boolean): this {
+		this.mod._tfx_web_SetStageGlobalForcesEnabled(this.handleId, enabled ? 1 : 0);
+		return this;
+	}
+
 	getDiagnostics(): StageDiagnostics {
 		const ptr = this.mod._tfx_web_GetStageDiagnosticsPointer(this.handleId);
 		const u32 = getHeapU32(this.mod);

@@ -14,11 +14,13 @@ export {
 	type SyncableTimelineFXNode
 } from "./TimelineFXObject3D.js";
 export {
+	TimelineFXThreeStagePass,
 	TimelineFXThreeSystem,
 	type TimelineFXThreeOptions
 } from "./TimelineFXThreeSystem.js";
 export {
 	TimelineFXThreeComposer,
-	type TimelineFXThreeComposerOptions
+	type TimelineFXThreeComposerOptions,
+	type TimelineFXToneMappingMode
 } from "./TimelineFXThreeComposer.js";
 export * from "../webgpu/index.js";

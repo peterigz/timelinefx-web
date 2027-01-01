@@ -3,7 +3,11 @@ export { TimelineFXWebGPURenderer } from "./TimelineFXWebGPURenderer.js";
 export {
 	createDefaultViewLight,
 	createTimelineFXUniforms,
+	type TimelineFXCollisionDepthSource,
+	type TimelineFXDepthCollisionKeyMode,
+	type TimelineFXDepthCollisionOptions,
 	type TimelineFXRenderTargetConfig,
+	type TimelineFXSoftPassTarget,
 	type TimelineFXUniforms,
 	type TimelineFXWebGPURendererOptions
 } from "./types.js";

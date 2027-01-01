@@ -379,3 +379,113 @@ test("Standalone-only trails render without any loaded .tfx library", async () =
 	const errorLogs = logs.filter((line) => line.startsWith("TimelineFX error:") || line.includes("leaked"));
 	assert.deepEqual(errorLogs, [], `unexpected TimelineFX errors/leaks: ${errorLogs.join("; ")}`);
 });
+
+test("FPS demo bundle: all 22 effects, layer names, endpoints, amount multiplier, bookmark crossing, global forces & clean teardown", async () => {
+	const bundlePath = path.join(rootDir, "demos", "fps", "public", "assets", "effects.tfx");
+	assert.ok(fs.existsSync(bundlePath), "expected copied FPS effects.tfx bundle");
+	const logs = [];
+	const runtime = await TimelineFXRuntime.create({
+		memoryPoolMB: 64,
+		atlasLayerSize: 2048,
+		onLog: (msg) => logs.push(msg)
+	});
+	try {
+		const lib = runtime.loadLibraryFromBytes(new Uint8Array(fs.readFileSync(bundlePath)));
+		for (const u of runtime.takePendingAtlasUploads()) runtime.releaseAtlasUploadPixels(u);
+
+		const names = lib.getEffectPaths();
+		assert.equal(names.length, 22, `expected 22 FPS effects, got ${names.length}`);
+
+		const layerNames = [];
+		for (let i = 0; i < lib.getLayerCount(); i++) {
+			layerNames.push(lib.getLayerName(i));
+		}
+		assert.ok(layerNames.includes("Soft"), `expected Soft layer in ${layerNames}`);
+		assert.ok(layerNames.includes("Substract"), `expected Substract layer in ${layerNames}`);
+		assert.ok(layerNames.includes("Soft Quarter"), `expected Soft Quarter layer in ${layerNames}`);
+
+		const spawnInTpl = lib.getOrCreateTemplate("Spawn In");
+		const spawnBookmarkIdx = spawnInTpl.getBookmarkIndex("Spawn");
+		assert.ok(spawnBookmarkIdx >= 0, "expected Spawn bookmark on Spawn In template");
+
+		const laserBeamTpl = lib.getOrCreateTemplate("Laser Beam");
+		const lightningTpl = lib.getOrCreateTemplate("Lightning Strike");
+		const laserImpactTpl = lib.getOrCreateTemplate("Laser Impact");
+		const ashTpl = lib.getOrCreateTemplate("Ash");
+		const snowTpl = lib.getOrCreateTemplate("Snow");
+		assert.equal(lightningTpl.spawnsAtUserLocations, true);
+		assert.equal(laserImpactTpl.spawnsAtUserLocations, true);
+
+		const stage = runtime.createStage({
+			maxParticles: 16000,
+			gpuParticleCapacity: 65536,
+			maxEffects: 256,
+			maxRibbonSegments: 131072,
+			autoOrderEffects: true
+		});
+		stage.setCamera([0, 0, 0], [1, 0, 0]);
+		stage.setGlobalForcesEnabled(false);
+		assert.equal(stage.globalForcesEnabled, false);
+		stage.setGlobalForcesEnabled(true);
+		assert.equal(stage.globalForcesEnabled, true);
+
+		const ashPool = stage.createSpawnPool(ashTpl).setGPUKey(2);
+		const ashLoc = ashPool.add(0, -0.5, 0);
+		assert.ok(ashLoc.isValid);
+
+		const snowPool = stage.createSpawnPool(snowTpl).setGPUKey(1);
+		const snowLoc = snowPool.add(0, -0.5, 0);
+		assert.ok(snowLoc.isValid);
+
+		const laserBeam = stage.addEffect(laserBeamTpl);
+		laserBeam.setEndpoints([0, 0, 0], [10, 0, 0]).setAmountMultiplier(1);
+
+		const laserImpactPool = stage.createSpawnPool(laserImpactTpl);
+		const laserImpactLoc = laserImpactPool.add(10, 0, 0);
+		assert.equal(laserImpactLoc.isSpawning, true);
+		laserImpactLoc.pause();
+		assert.equal(laserImpactLoc.isSpawning, false);
+		laserImpactLoc.resume();
+		assert.equal(laserImpactLoc.isSpawning, true);
+
+		const lightningPool = stage.createSpawnPool(lightningTpl);
+		const strikeLoc = lightningPool.addEndpoints([0.5, 6.0, 0.5], [3.0, -0.5, 1.0]);
+		assert.ok(strikeLoc.isValid);
+
+		const spawnInEffect = stage.addEffect(spawnInTpl, [2, 5, 2]);
+		assert.ok(spawnInEffect.isValid);
+
+		let crossedSpawnBookmark = false;
+		let sawRibbons = false;
+		const seenGpuKeys = new Set();
+		for (let tick = 0; tick < 180; tick++) {
+			stage.stepFixed(1000 / 60, 1);
+			if (spawnInEffect.isBookmarkCrossed(spawnBookmarkIdx)) {
+				crossedSpawnBookmark = true;
+			}
+			if (stage.getRibbonCount() > 0) {
+				sawRibbons = true;
+			}
+			const frame = stage.gatherFrame(lib.handleId, true, true);
+			if (frame.hasGpuParticles && frame.gpuDispatchCount > 0 && frame.gpuDispatchKeysPtr > 0) {
+				const keys = new Uint32Array(getHeapU8(runtime.mod).buffer, frame.gpuDispatchKeysPtr, frame.gpuDispatchCount);
+				for (let d = 0; d < frame.gpuDispatchCount; d++) {
+					seenGpuKeys.add(keys[d]);
+				}
+			}
+		}
+		assert.ok(crossedSpawnBookmark, "expected Spawn In to cross Spawn bookmark within 3s");
+		assert.ok(sawRibbons, "expected active ribbons from Laser Beam / Lightning Strike");
+		assert.ok(seenGpuKeys.has(1), `expected Sticky GPU dispatch key (1) for Snow, saw [${[...seenGpuKeys].join(", ")}]`);
+		assert.ok(seenGpuKeys.has(2), `expected Slide GPU dispatch key (2) for Ash, saw [${[...seenGpuKeys].join(", ")}]`);
+		assert.equal(typeof spawnInEffect.isExpired, "boolean");
+
+		laserBeam.setAmountMultiplier(0).clearEndpoints();
+		stage.dispose();
+		lib.dispose();
+	} finally {
+		runtime.dispose();
+	}
+	const errorLogs = logs.filter((line) => line.startsWith("TimelineFX error:") || line.includes("leaked"));
+	assert.deepEqual(errorLogs, [], `unexpected TimelineFX errors/leaks: ${errorLogs.join("; ")}`);
+});

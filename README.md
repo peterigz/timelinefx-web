@@ -6,11 +6,11 @@ Design particle effects, ribbons, blade trails, global force fields, and baked `
 
 ## Features
 
-- **100% shader parity with TimelineFX Editor:** Runs all 18 precompiled WGSL entry points directly on WebGPU (CPU billboards, 100k+ GPU-simulated particles, ribbons, lightweight ribbon & blade trails, baked `.tfxsd` playback, lit and depth-writing cutout layers, and premultiplied / multiply / subtract / absorb blend modes).
+- **100% shader parity with TimelineFX Editor:** Runs 31 precompiled WGSL entry points directly on WebGPU — all 18 core TimelineFX shaders (CPU billboards, 100k+ GPU-simulated particles, ribbons, lightweight ribbon & blade trails, baked `.tfxsd` playback, lit and depth-writing cutout layers, and premultiplied / multiply / subtract / absorb blend modes) plus native full-res & quarter-res soft particles (`soft_particles.slang`), Dual-Kawase HDR bloom + MRT pre-particle tonemapping (`bloom.slang`), and screen-space GPU depth-buffer particle collision (`depth_collision.slang`).
 - **Zero COOP/COEP headers required:** Single-threaded WebAssembly SIMD128 (`-msimd128 -msse4.1`), zero `SharedArrayBuffer`, works on any static host (GitHub Pages, Netlify, Vercel, CDNs).
 - **Zero-copy WASM -> WebGPU uploads:** Streams directly out of `HEAPU8` via `queue.writeBuffer` / `queue.writeTexture`.
 - **Two clean entrypoints:**
-  - `timelinefx-web/three` — Three.js `WebGPURenderer` (`>= 0.183.0`) adapter, HDR `RenderPipeline` bloom/tonemap composer, scene light sync, and `THREE.Object3D` attachment nodes (`TimelineFXEffectNode`, `TimelineFXSpawnNode`, `TimelineFXTrailNode`, `TimelineFXBladeTrailNode`).
+  - `timelinefx-web/three` — Three.js `WebGPURenderer` (`>= 0.183.0`) adapter, native WebGPU Dual-Kawase HDR bloom + MRT pre-particle tonemap composer (`TimelineFXThreeComposer`, supporting `"uncharted2-filmic"`, `"uncharted2"`, and `"aces"`), foreground viewmodel stage passes (`createStagePass` / `renderWithForeground`), native soft-particle layers, GPU depth-buffer collision (`setDepthCollision`), scene light sync, and `THREE.Object3D` attachment nodes (`TimelineFXEffectNode`, `TimelineFXSpawnNode`, `TimelineFXTrailNode`, `TimelineFXBladeTrailNode`).
   - `timelinefx-web/webgpu` (and default `timelinefx-web`) — Pure WebGPU + WASM runtime with zero Three.js dependency, reusable with vanilla WebGPU, Babylon.js, or PlayCanvas.
 
 > **WebGPU Requirement:** Full real-time TimelineFX simulation uses compute shaders and vertex-stage storage buffers, which WebGL2 does not support. If Three.js falls back to WebGL2, `TimelineFXThreeSystem.create()` throws `TimelineFXWebGPURequiredError` so your app can display a fallback or use sprite sheets exported from the TimelineFX Editor.
@@ -99,16 +99,17 @@ const stage = runtime.createStage({ gpuParticleCapacity: 100000 });
 stage.addEffect(library.getOrCreateTemplate("Burst Sparks"), [0, 1, 0]);
 ```
 
-## Running the Interactive Demo Locally
+## Running the Interactive Demos Locally
 
 ```bash
 git clone --recursive https://github.com/peterigz/timelinefx-web.git
 cd timelinefx-web
 npm install
-npm run dev
+npm run dev      # Main showcase at http://localhost:5173/ and FPS Arena at http://localhost:5173/fps/
+npm run dev:fps  # Standalone FPS Arena dev server at http://localhost:5174/
 ```
 
-Query parameters supported by the demo:
+Query parameters supported by the main showcase demo:
 - `?samples=4` — 4x MSAA HDR `RenderTarget`
 - `?reversedDepth=1` — Three.js `reversedDepthBuffer` (`greater-equal` depth compare)
 - `?directCanvas=1` — Exercises `tfx.renderToCanvas()` directly on the swapchain
@@ -118,10 +119,10 @@ Query parameters supported by the demo:
 Requires Emscripten (`emsdk`), CMake, `slangc` (from the Vulkan SDK or Slang releases), and Node.js 20+:
 
 ```bash
-npm run build:wasm   # Compiles 18 WGSL shaders + single-threaded WASM SIMD128 module
+npm run build:wasm   # Compiles 31 WGSL shaders + single-threaded WASM SIMD128 module
 npm run build:lib    # Compiles TypeScript library + .d.ts declarations into dist/
 npm test             # Runs headless Node.js ABI & WASM simulation test suite
-npm run build:demo   # Builds Vite showcase into dist-demo/
+npm run build:demo   # Builds Vite main showcase + FPS Arena into dist-demo/
 ```
 
 ## License

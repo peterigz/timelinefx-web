@@ -63,7 +63,7 @@ async function main(): Promise<void> {
 			samples,
 			bloomEnabled: showcase.state.bloomEnabled,
 			bloomStrength: showcase.state.bloomStrength,
-			bloomRadius: 0.48,
+			bloomRadius: 1.0,
 			bloomThreshold: 1.0
 		});
 

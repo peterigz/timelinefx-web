@@ -113,7 +113,7 @@ export function mountShowcaseUI(
 
 	const links = document.createElement("div");
 	links.className = "links";
-	links.innerHTML = `<a href="https://github.com/peterigz/timelinefxlib" target="_blank" rel="noopener">TimelineFXLib (MIT)</a><a href="https://www.rigzsoft.co.uk/timelinefx" target="_blank" rel="noopener">TimelineFX Editor</a>`;
+	links.innerHTML = `<a href="./fps/">FPS Arena Demo &rarr;</a><a href="https://github.com/peterigz/timelinefxlib" target="_blank" rel="noopener">TimelineFXLib</a><a href="https://www.rigzsoft.co.uk/timelinefx" target="_blank" rel="noopener">Editor</a>`;
 	panelBody?.append(links);
 
 	//Keyboard shortcuts

@@ -29,7 +29,10 @@ interface ThreeWebGPUBackendLike {
 export interface ExtractedWebGPUTarget {
 	colorView: GPUTextureView;
 	resolveTarget?: GPUTextureView;
+	resolvedColorSampleView?: GPUTextureView | null;
+	emissiveSampleView?: GPUTextureView | null;
 	depthView: GPUTextureView | null;
+	depthSampleView: GPUTextureView | null;
 	colorFormat: GPUTextureFormat;
 	depthFormat: GPUTextureFormat | null;
 	sampleCount: number;
@@ -39,6 +42,38 @@ export interface ExtractedWebGPUTarget {
 }
 
 let warnedCanvasMsaaDepth = false;
+const cachedDepthSampleViews = new WeakMap<GPUTexture, GPUTextureView>();
+const cachedColorSampleViews = new WeakMap<GPUTexture, GPUTextureView>();
+
+function getColorSampleView(colorTexture: GPUTexture | null): GPUTextureView | null {
+	if (!colorTexture || colorTexture.sampleCount !== 1) {
+		return null;
+	}
+	if ((colorTexture.usage & GPUTextureUsage.TEXTURE_BINDING) === 0) {
+		return null;
+	}
+	let view = cachedColorSampleViews.get(colorTexture);
+	if (!view) {
+		view = colorTexture.createView();
+		cachedColorSampleViews.set(colorTexture, view);
+	}
+	return view;
+}
+
+function getDepthSampleView(depthTexture: GPUTexture | null): GPUTextureView | null {
+	if (!depthTexture || depthTexture.sampleCount !== 1) {
+		return null;
+	}
+	if ((depthTexture.usage & GPUTextureUsage.TEXTURE_BINDING) === 0) {
+		return null;
+	}
+	let view = cachedDepthSampleViews.get(depthTexture);
+	if (!view) {
+		view = depthTexture.createView({ aspect: "depth-only" });
+		cachedDepthSampleViews.set(depthTexture, view);
+	}
+	return view;
+}
 
 function getWebGPUBackend(renderer: WebGPURenderer): ThreeWebGPUBackendLike {
 	const backend = (renderer as unknown as { backend?: ThreeWebGPUBackendLike }).backend;
@@ -109,10 +144,16 @@ export function extractRenderTargetViews(renderer: WebGPURenderer, renderTarget:
 		depthTexture = null;
 	}
 
+	const emissiveTex = renderTarget.textures.length > 1 ? renderTarget.textures[1] : null;
+	const resolvedEmissiveTexture = emissiveTex ? backend.get(emissiveTex)?.texture ?? null : null;
+
 	return {
 		colorView,
 		resolveTarget,
+		resolvedColorSampleView: getColorSampleView(resolvedColorTexture),
+		emissiveSampleView: getColorSampleView(resolvedEmissiveTexture),
 		depthView: depthTexture ? depthTexture.createView() : null,
+		depthSampleView: getDepthSampleView(depthTexture),
 		colorFormat: colorTexture.format,
 		depthFormat: depthTexture ? depthTexture.format : null,
 		sampleCount: colorTexture.sampleCount,
@@ -156,6 +197,7 @@ export function extractCanvasViews(renderer: WebGPURenderer): ExtractedWebGPUTar
 	return {
 		colorView: swapchainTexture.createView(),
 		depthView: depthTexture ? depthTexture.createView() : null,
+		depthSampleView: getDepthSampleView(depthTexture),
 		colorFormat: swapchainTexture.format,
 		depthFormat: depthTexture ? depthTexture.format : null,
 		sampleCount: swapchainTexture.sampleCount,

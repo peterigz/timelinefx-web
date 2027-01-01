@@ -88,8 +88,10 @@ typedef struct tfx_web_frame_snapshot_s {	//168 bytes
 	uint32_t ribbon_index_bytes;
 	uint32_t ribbon_buckets_ptr;			//tfx_web_ribbon_bucket_t[ribbon_bucket_count]
 	uint32_t ribbon_bucket_count;
+	//Per-dispatch GPU effect keys (tfx_SetEffectGPUKey)
+	uint32_t gpu_dispatch_keys_ptr;			//uint32_t[gpu_dispatch_count]
 	//Padding to multiple of 8 bytes
-	uint32_t padding[3];
+	uint32_t padding[2];
 } tfx_web_frame_snapshot_t;
 
 typedef struct tfx_web_baked_static_s {		//88 bytes

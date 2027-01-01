@@ -42,6 +42,7 @@ static_assert(sizeof(tfx_ribbon_bucket_globals_t) == 112, "tfx_ribbon_bucket_glo
 static_assert(offsetof(tfx_ribbon_bucket_globals_t, lerp) == 88, "tfx_ribbon_bucket_globals_t::lerp offset changed");
 static_assert(sizeof(tfx_web_ribbon_bucket_t) == 136, "tfx_web_ribbon_bucket_t size mismatch");
 static_assert(sizeof(tfx_web_frame_snapshot_t) == 168, "tfx_web_frame_snapshot_t size mismatch");
+static_assert(offsetof(tfx_web_frame_snapshot_t, gpu_dispatch_keys_ptr) == 156, "tfx_web_frame_snapshot_t::gpu_dispatch_keys_ptr offset changed");
 static_assert(sizeof(tfx_web_baked_static_t) == 88, "tfx_web_baked_static_t size mismatch");
 static_assert(sizeof(tfx_web_baked_snapshot_t) == 64, "tfx_web_baked_snapshot_t size mismatch");
 static_assert(sizeof(tfx_web_diagnostics_t) == 48, "tfx_web_diagnostics_t size mismatch");
@@ -127,6 +128,7 @@ typedef struct tfx_web_context_s {
 	void *gpu_upload_staging;
 	size_t gpu_upload_staging_capacity;
 	uint32_t *gpu_dispatch_slot_counts;
+	uint32_t *gpu_dispatch_keys;
 	uint32_t gpu_dispatch_slot_counts_capacity;
 
 	tfx_web_ribbon_bucket_t *live_ribbon_buckets;
@@ -479,6 +481,7 @@ TFX_WEB_EXPORT void tfx_web_Shutdown(void) {
 	free(tfx_web.key_ranges);
 	free(tfx_web.gpu_upload_staging);
 	free(tfx_web.gpu_dispatch_slot_counts);
+	free(tfx_web.gpu_dispatch_keys);
 	free(tfx_web.live_ribbon_buckets);
 	free(tfx_web.baked_ribbon_buckets);
 	memset(&tfx_web, 0, sizeof(tfx_web));
@@ -692,6 +695,19 @@ TFX_WEB_EXPORT uint32_t tfx_web_GetLayerFlags(uint32_t library_id, uint32_t laye
 	return library && layer < tfxLAYERS ? tfx_GetLayerFlags(library, layer) : 0;
 }
 
+TFX_WEB_EXPORT uint32_t tfx_web_GetLayerName(uint32_t library_id, uint32_t layer) {
+	tfx_web_library_slot_t *slot = tfx_web__get_library_slot(library_id);
+	tfx_library library = slot ? slot->library : tfx_web__first_active_library();
+	if (!library) {
+		library = tfx_GetTrailLibrary();
+	}
+	if (!library || layer >= tfxLAYERS) {
+		return 0;
+	}
+	const char *name = tfx_GetLayerName(library, layer);
+	return name ? tfx_web__ptr_u32(name) : 0;
+}
+
 //--- Stages
 
 TFX_WEB_EXPORT uint32_t tfx_web_CreateStage(uint32_t max_particles, uint32_t gpu_particle_capacity, uint32_t max_effects, uint32_t max_ribbon_segments, uint32_t auto_order_effects) {
@@ -795,6 +811,23 @@ TFX_WEB_EXPORT void tfx_web_SoftExpireAll(uint32_t stage_id) {
 	}
 }
 
+TFX_WEB_EXPORT uint32_t tfx_web_GetRibbonCount(uint32_t stage_id) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	return slot ? tfx_GetRibbonCount(slot->stage) : 0;
+}
+
+TFX_WEB_EXPORT void tfx_web_SetStageGlobalForcesEnabled(uint32_t stage_id, uint32_t enabled) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	if (slot) {
+		tfx_SetStageGlobalForcesEnabled(slot->stage, enabled != 0);
+	}
+}
+
+TFX_WEB_EXPORT uint32_t tfx_web_GetStageGlobalForcesEnabled(uint32_t stage_id) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	return (slot && tfx_StageGlobalForcesEnabled(slot->stage)) ? 1u : 0u;
+}
+
 TFX_WEB_EXPORT uint32_t tfx_web_GetStageDiagnosticsPointer(uint32_t stage_id) {
 	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
 	memset(&tfx_web.diagnostics, 0, sizeof(tfx_web.diagnostics));
@@ -884,6 +917,11 @@ TFX_WEB_EXPORT uint32_t tfx_web_GetTemplateGPUPoolSlots(uint32_t template_id) {
 	return slot ? tfx_GetTemplateGPUPoolSlots(slot->effect_template) : 0;
 }
 
+TFX_WEB_EXPORT uint32_t tfx_web_EffectTemplateSpawnsAtUserLocations(uint32_t template_id) {
+	tfx_web_template_slot_t *slot = tfx_web__get_template_slot(template_id);
+	return (slot && tfx_EffectTemplateSpawnsAtUserLocations(slot->effect_template)) ? 1u : 0u;
+}
+
 TFX_WEB_EXPORT float tfx_web_GetEffectLifetime(uint32_t template_id) {
 	tfx_web_template_slot_t *slot = tfx_web__get_template_slot(template_id);
 	return slot ? tfx_GetEffectLifetime(slot->effect_template) : 0.f;
@@ -940,6 +978,41 @@ TFX_WEB_EXPORT void tfx_web_PointEffectAt(uint32_t stage_id, uint32_t effect_id,
 	}
 }
 
+TFX_WEB_EXPORT void tfx_web_SetEffectEndpoints(uint32_t stage_id, uint32_t effect_id, float start_x, float start_y, float start_z, float end_x, float end_y, float end_z) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	if (slot && effect_id) {
+		tfx_SetEffectEndpoints(slot->stage, effect_id, start_x, start_y, start_z, end_x, end_y, end_z);
+	}
+}
+
+TFX_WEB_EXPORT void tfx_web_TeleportEffectEndpoints(uint32_t stage_id, uint32_t effect_id, float start_x, float start_y, float start_z, float end_x, float end_y, float end_z) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	if (slot && effect_id) {
+		tfx_TeleportEffectEndpoints(slot->stage, effect_id, start_x, start_y, start_z, end_x, end_y, end_z);
+	}
+}
+
+TFX_WEB_EXPORT void tfx_web_ClearEffectEndpoints(uint32_t stage_id, uint32_t effect_id) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	if (slot && effect_id) {
+		tfx_ClearEffectEndpoints(slot->stage, effect_id);
+	}
+}
+
+TFX_WEB_EXPORT void tfx_web_SetEffectAmountMultiplier(uint32_t stage_id, uint32_t effect_id, float amount) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	if (slot && effect_id) {
+		tfx_SetEffectAmountMultiplier(slot->stage, effect_id, amount);
+	}
+}
+
+TFX_WEB_EXPORT void tfx_web_SetEffectGPUKey(uint32_t stage_id, uint32_t effect_id, uint32_t key) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	if (slot && effect_id) {
+		tfx_SetEffectGPUKey(slot->stage, effect_id, key);
+	}
+}
+
 TFX_WEB_EXPORT void tfx_web_SetEffectOverallScale(uint32_t stage_id, uint32_t effect_id, float scale) {
 	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
 	if (slot && effect_id) {
@@ -990,6 +1063,14 @@ TFX_WEB_EXPORT uint32_t tfx_web_IsEffectActive(uint32_t stage_id, uint32_t effec
 	return tfx_IsEffectOnStage(slot->stage, effect_id) ? 1u : 0u;
 }
 
+TFX_WEB_EXPORT uint32_t tfx_web_IsEffectExpired(uint32_t stage_id, uint32_t effect_id) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	if (!slot || !effect_id) {
+		return 1u;
+	}
+	return tfx_IsEffectExpired(slot->stage, effect_id) ? 1u : 0u;
+}
+
 TFX_WEB_EXPORT uint32_t tfx_web_IsBookmarkCrossed(uint32_t stage_id, uint32_t effect_id, uint32_t bookmark_index) {
 	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
 	if (!slot || !effect_id || bookmark_index >= tfxMAX_BOOKMARKS) {
@@ -1008,6 +1089,29 @@ TFX_WEB_EXPORT uint64_t tfx_web_AddSpawnLocation(uint32_t stage_id, uint32_t eff
 	const float position[3] = { x, y, z };
 	tfxSpawnLocationID location_id = tfx_AddSpawnLocation(slot->stage, effect_id, position, flags);
 	return tfx_SpawnLocationIDIsValid(location_id) ? location_id : 0;
+}
+
+TFX_WEB_EXPORT uint64_t tfx_web_AddSpawnLocationEndpoints(uint32_t stage_id, uint32_t effect_id, float start_x, float start_y, float start_z, float end_x, float end_y, float end_z, uint32_t flags) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	if (!slot || !effect_id) {
+		return 0;
+	}
+	tfxSpawnLocationID location_id = tfx_AddSpawnLocationEndpoints(slot->stage, effect_id, start_x, start_y, start_z, end_x, end_y, end_z, flags);
+	return tfx_SpawnLocationIDIsValid(location_id) ? location_id : 0;
+}
+
+TFX_WEB_EXPORT void tfx_web_SetSpawnLocationEndpoints(uint32_t stage_id, uint64_t location_id, float start_x, float start_y, float start_z, float end_x, float end_y, float end_z) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	if (slot && location_id) {
+		tfx_SetSpawnLocationEndpoints(slot->stage, location_id, start_x, start_y, start_z, end_x, end_y, end_z);
+	}
+}
+
+TFX_WEB_EXPORT void tfx_web_TeleportSpawnLocationEndpoints(uint32_t stage_id, uint64_t location_id, float start_x, float start_y, float start_z, float end_x, float end_y, float end_z) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	if (slot && location_id) {
+		tfx_TeleportSpawnLocationEndpoints(slot->stage, location_id, start_x, start_y, start_z, end_x, end_y, end_z);
+	}
 }
 
 TFX_WEB_EXPORT void tfx_web_UpdateSpawnLocation(uint32_t stage_id, uint64_t location_id, float x, float y, float z) {
@@ -1086,6 +1190,11 @@ TFX_WEB_EXPORT void tfx_web_RemoveSpawnLocation(uint32_t stage_id, uint64_t loca
 TFX_WEB_EXPORT uint32_t tfx_web_IsSpawnLocationValid(uint32_t stage_id, uint64_t location_id) {
 	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
 	return (slot && location_id && tfx_SpawnLocationIsValid(slot->stage, location_id)) ? 1u : 0u;
+}
+
+TFX_WEB_EXPORT uint32_t tfx_web_IsSpawnLocationSpawning(uint32_t stage_id, uint64_t location_id) {
+	tfx_web_stage_slot_t *slot = tfx_web__get_stage_slot(stage_id);
+	return (slot && location_id && tfx_SpawnLocationIsSpawning(slot->stage, location_id)) ? 1u : 0u;
 }
 
 //--- Global_Forces
@@ -1448,17 +1557,25 @@ TFX_WEB_EXPORT uint32_t tfx_web_GatherStageFrame(uint32_t stage_id, uint32_t lay
 		}
 		if (gpu->dispatch_count > tfx_web.gpu_dispatch_slot_counts_capacity) {
 			uint32_t capacity = gpu->dispatch_count + gpu->dispatch_count / 2 + 16;
-			uint32_t *grown = (uint32_t *)realloc(tfx_web.gpu_dispatch_slot_counts, sizeof(uint32_t) * capacity);
-			if (grown) {
-				tfx_web.gpu_dispatch_slot_counts = grown;
+			uint32_t *grown_counts = (uint32_t *)realloc(tfx_web.gpu_dispatch_slot_counts, sizeof(uint32_t) * capacity);
+			uint32_t *grown_keys = (uint32_t *)realloc(tfx_web.gpu_dispatch_keys, sizeof(uint32_t) * capacity);
+			if (grown_counts) {
+				tfx_web.gpu_dispatch_slot_counts = grown_counts;
+			}
+			if (grown_keys) {
+				tfx_web.gpu_dispatch_keys = grown_keys;
+			}
+			if (grown_counts && grown_keys) {
 				tfx_web.gpu_dispatch_slot_counts_capacity = capacity;
 			}
 		}
 		if (tfx_web.gpu_upload_staging && tfx_web.gpu_upload_staging_capacity >= gpu->upload_bytes
+			&& tfx_web.gpu_dispatch_slot_counts && tfx_web.gpu_dispatch_keys
 			&& tfx_web.gpu_dispatch_slot_counts_capacity >= gpu->dispatch_count) {
 			tfx_CopyGPUParticleUpload(gpu, tfx_web.gpu_upload_staging);
 			for (uint32_t index = 0; index != gpu->dispatch_count; ++index) {
 				tfx_web.gpu_dispatch_slot_counts[index] = gpu->dispatches[index].slot_count;
+				tfx_web.gpu_dispatch_keys[index] = gpu->dispatches[index].key;
 			}
 			memset(&tfx_web.gpu_push_constants, 0, sizeof(tfx_gpu_particle_push_t));
 			tfx_web.gpu_push_constants.cold_base = frame.gpu_pool_sizes.cold_base;
@@ -1473,6 +1590,7 @@ TFX_WEB_EXPORT uint32_t tfx_web_GatherStageFrame(uint32_t stage_id, uint32_t lay
 			snapshot->gpu_upload_bytes = (uint32_t)gpu->upload_bytes;
 			snapshot->gpu_push_constants_ptr = tfx_web__ptr_u32(&tfx_web.gpu_push_constants);
 			snapshot->gpu_dispatch_slot_counts_ptr = tfx_web__ptr_u32(tfx_web.gpu_dispatch_slot_counts);
+			snapshot->gpu_dispatch_keys_ptr = tfx_web__ptr_u32(tfx_web.gpu_dispatch_keys);
 			snapshot->gpu_dispatch_count = gpu->dispatch_count;
 		}
 	}

@@ -46,7 +46,7 @@ function runCommand(command, args, env) {
 const libraryDir = resolveLibraryDir();
 const env = { ...process.env, TFX_LIBRARY_DIR: libraryDir };
 
-//1. Compile and pack all 18 WGSL shaders from timelinefx.slang
+//1. Compile and pack all 31 WGSL shaders (core, soft particles, bloom, and GPU depth collision)
 execFileSync(process.execPath, [path.join(rootDir, "scripts", "pack-shaders.mjs")], { stdio: "inherit", env });
 
 //2. Configure and build CPU-only WASM SIMD128 module with Emscripten

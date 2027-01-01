@@ -13,13 +13,76 @@ import {
 import type { TimelineFXBakedManager } from "../core/TimelineFXBaked.js";
 import type { TimelineFXRuntime } from "../core/TimelineFXRuntime.js";
 import { TimelineFXAtlasManager } from "./TimelineFXAtlasManager.js";
-import type { TimelineFXRenderTargetConfig, TimelineFXUniforms, TimelineFXWebGPURendererOptions } from "./types.js";
+import type {
+	TimelineFXCollisionDepthSource,
+	TimelineFXDepthCollisionKeyMode,
+	TimelineFXDepthCollisionOptions,
+	TimelineFXRenderTargetConfig,
+	TimelineFXSoftPassTarget,
+	TimelineFXUniforms,
+	TimelineFXWebGPURendererOptions
+} from "./types.js";
 
 const INITIAL_INSTANCE_CAPACITY = 10000;
 const MAX_COLOR_RAMP_LAYERS = 256;
 const RIBBON_GROUP_SIZE = 256;
 const UNIFORM_BLOCK_SIZE = TFX_ABI.UNIFORM_BLOCK_SIZE;
 const INITIAL_UNIFORM_BLOCKS = 64;
+const COLLISION_PUSH_SIZE = 80;
+const COLLISION_UNIFORM_SIZE = 192;
+
+function multiplyMat4(a: Float32Array, b: Float32Array, out: Float32Array): void {
+	const a00 = a[0], a01 = a[4], a02 = a[8], a03 = a[12];
+	const a10 = a[1], a11 = a[5], a12 = a[9], a13 = a[13];
+	const a20 = a[2], a21 = a[6], a22 = a[10], a23 = a[14];
+	const a30 = a[3], a31 = a[7], a32 = a[11], a33 = a[15];
+	for (let col = 0; col < 4; col++) {
+		const o = col * 4;
+		const b0 = b[o], b1 = b[o + 1], b2 = b[o + 2], b3 = b[o + 3];
+		out[o + 0] = a00 * b0 + a01 * b1 + a02 * b2 + a03 * b3;
+		out[o + 1] = a10 * b0 + a11 * b1 + a12 * b2 + a13 * b3;
+		out[o + 2] = a20 * b0 + a21 * b1 + a22 * b2 + a23 * b3;
+		out[o + 3] = a30 * b0 + a31 * b1 + a32 * b2 + a33 * b3;
+	}
+}
+
+function invertMat4(m: Float32Array, out: Float32Array): boolean {
+	const n11 = m[0], n21 = m[1], n31 = m[2], n41 = m[3];
+	const n12 = m[4], n22 = m[5], n32 = m[6], n42 = m[7];
+	const n13 = m[8], n23 = m[9], n33 = m[10], n43 = m[11];
+	const n14 = m[12], n24 = m[13], n34 = m[14], n44 = m[15];
+
+	const t11 = n23 * n34 * n42 - n24 * n33 * n42 + n24 * n32 * n43 - n22 * n34 * n43 - n23 * n32 * n44 + n22 * n33 * n44;
+	const t12 = n14 * n33 * n42 - n13 * n34 * n42 - n14 * n32 * n43 + n12 * n34 * n43 + n13 * n32 * n44 - n12 * n33 * n44;
+	const t13 = n13 * n24 * n42 - n14 * n23 * n42 + n14 * n22 * n43 - n12 * n24 * n43 - n13 * n22 * n44 + n12 * n23 * n44;
+	const t14 = n14 * n23 * n32 - n13 * n24 * n32 - n14 * n22 * n33 + n12 * n24 * n33 + n13 * n22 * n34 - n12 * n23 * n34;
+
+	const det = n11 * t11 + n21 * t12 + n31 * t13 + n41 * t14;
+	if (Math.abs(det) <= 1e-12) {
+		return false;
+	}
+	const detInv = 1 / det;
+	out[0] = t11 * detInv;
+	out[1] = (n24 * n33 * n41 - n23 * n34 * n41 - n24 * n31 * n43 + n21 * n34 * n43 + n23 * n31 * n44 - n21 * n33 * n44) * detInv;
+	out[2] = (n22 * n34 * n41 - n24 * n32 * n41 + n24 * n31 * n42 - n21 * n34 * n42 - n22 * n31 * n44 + n21 * n32 * n44) * detInv;
+	out[3] = (n23 * n32 * n41 - n22 * n33 * n41 - n23 * n31 * n42 + n21 * n33 * n42 + n22 * n31 * n43 - n21 * n32 * n43) * detInv;
+
+	out[4] = t12 * detInv;
+	out[5] = (n13 * n34 * n41 - n14 * n33 * n41 + n14 * n31 * n43 - n11 * n34 * n43 - n13 * n31 * n44 + n11 * n33 * n44) * detInv;
+	out[6] = (n14 * n32 * n41 - n12 * n34 * n41 - n14 * n31 * n42 + n11 * n34 * n42 + n12 * n31 * n44 - n11 * n32 * n44) * detInv;
+	out[7] = (n12 * n33 * n41 - n13 * n32 * n41 + n13 * n31 * n42 - n11 * n33 * n42 - n12 * n31 * n43 + n11 * n32 * n43) * detInv;
+
+	out[8] = t13 * detInv;
+	out[9] = (n14 * n23 * n41 - n13 * n24 * n41 - n14 * n21 * n43 + n11 * n24 * n43 + n13 * n21 * n44 - n11 * n23 * n44) * detInv;
+	out[10] = (n12 * n24 * n41 - n14 * n22 * n41 + n14 * n21 * n42 - n11 * n24 * n42 - n12 * n21 * n44 + n11 * n22 * n44) * detInv;
+	out[11] = (n13 * n22 * n41 - n12 * n23 * n41 - n13 * n21 * n42 + n11 * n23 * n42 + n12 * n21 * n43 - n11 * n22 * n43) * detInv;
+
+	out[12] = t14 * detInv;
+	out[13] = (n13 * n24 * n31 - n14 * n23 * n31 + n14 * n21 * n33 - n11 * n24 * n33 - n13 * n21 * n34 + n11 * n23 * n34) * detInv;
+	out[14] = (n14 * n22 * n31 - n12 * n24 * n31 - n14 * n21 * n32 + n11 * n24 * n32 + n12 * n21 * n34 - n11 * n22 * n34) * detInv;
+	out[15] = (n12 * n23 * n31 - n13 * n22 * n31 + n13 * n21 * n32 - n11 * n23 * n32 - n12 * n21 * n33 + n11 * n22 * n33) * detInv;
+	return true;
+}
 
 interface ManagedBuffer {
 	buffer: GPUBuffer | null;
@@ -71,6 +134,22 @@ interface RenderPipelineSet {
 	ribbonCutout: [GPURenderPipeline, GPURenderPipeline];
 	ribbonBlended: [GPURenderPipeline[], GPURenderPipeline[]];
 	bakedBillboard: GPURenderPipeline;
+}
+
+interface SoftPipelineSet {
+	billboardBlended: [GPURenderPipeline[], GPURenderPipeline[]];
+	ribbonBlended: [GPURenderPipeline[], GPURenderPipeline[]];
+	upsample: GPURenderPipeline;
+}
+
+interface CachedDepthBindGroup {
+	bindGroup: GPUBindGroup | null;
+	generation: number;
+	depthView: GPUTextureView | null;
+}
+
+function createCachedDepthBindGroup(): CachedDepthBindGroup {
+	return { bindGroup: null, generation: -1, depthView: null };
 }
 
 function createManagedBuffer(): ManagedBuffer {
@@ -134,18 +213,30 @@ export class TimelineFXWebGPURenderer {
 	readonly device: GPUDevice;
 	readonly queue: GPUQueue;
 	readonly atlas: TimelineFXAtlasManager;
+	private readonly ownsAtlas: boolean;
+	private readonly ownsPipelines: boolean;
 
-	private readonly shaderModules = new Map<TfxShaderEntryPoint, GPUShaderModule>();
-	private readonly pipelineSets = new Map<string, RenderPipelineSet>();
+	private readonly shaderModules: Map<TfxShaderEntryPoint, GPUShaderModule>;
+	private readonly pipelineSets: Map<string, RenderPipelineSet>;
+	private readonly softPipelineSets: Map<string, SoftPipelineSet>;
 
 	private readonly billboardLayout: GPUBindGroupLayout;
+	private readonly softBillboardLayout: GPUBindGroupLayout;
 	private readonly bakedBillboardLayout: GPUBindGroupLayout;
 	private readonly ribbonLayout: GPUBindGroupLayout;
+	private readonly softRibbonLayout: GPUBindGroupLayout;
+	private readonly softDepthDownsampleLayout: GPUBindGroupLayout;
+	private readonly softUpsampleLayout: GPUBindGroupLayout;
+	private readonly softDepthDownsamplePipeline: GPURenderPipeline;
 	private readonly particleKernelLayout: GPUBindGroupLayout;
+	private readonly particleCollisionLayout: GPUBindGroupLayout;
+	private readonly copyCollisionDepthLayout: GPUBindGroupLayout;
 	private readonly ribbonComputeLayout: GPUBindGroupLayout;
 	private readonly playbackLayout: GPUBindGroupLayout;
 
 	private readonly particleKernel: GPUComputePipeline;
+	private readonly particleCollisionKernel: GPUComputePipeline;
+	private readonly copyCollisionDepthPipeline: GPUComputePipeline;
 	private readonly ribbonComputePipeline: GPUComputePipeline;
 	private readonly trailComputePipeline: GPUComputePipeline;
 	private readonly spritePlaybackPipeline: GPUComputePipeline;
@@ -176,6 +267,10 @@ export class TimelineFXWebGPURenderer {
 	//Live billboard ping-pong instance buffers & per-layer sort-key ranges
 	private instanceBuffers: [ManagedBuffer, ManagedBuffer] = [createManagedBuffer(), createManagedBuffer()];
 	private billboardBindGroups: [CachedBindGroup, CachedBindGroup] = [createCachedBindGroup(), createCachedBindGroup()];
+	private softBillboardFullBindGroups: [CachedDepthBindGroup, CachedDepthBindGroup] = [createCachedDepthBindGroup(), createCachedDepthBindGroup()];
+	private softBillboardQuarterBindGroups: [CachedDepthBindGroup, CachedDepthBindGroup] = [createCachedDepthBindGroup(), createCachedDepthBindGroup()];
+	private softRibbonFullBindGroup: CachedDepthBindGroup = createCachedDepthBindGroup();
+	private softRibbonQuarterBindGroup: CachedDepthBindGroup = createCachedDepthBindGroup();
 	private currentInstanceBuffer = 0;
 	private instanceCapacity = 0;
 	private instanceCount = 0;
@@ -186,13 +281,54 @@ export class TimelineFXWebGPURenderer {
 	private keyRanges: SavedKeyRange[] = [];
 	private keyRangeCount = 0;
 
-	//GPU simulated particles
+	//Soft particle layer masks & quarter-res bilateral upsample resources
+	private softLayerMask = 0;
+	private quarterSoftLayerMask = 0;
+	private softQuarterScale = 2;
+	private renderDrawBlock = 1;
+	private frameViewUniformsReady = false;
+	private quarterColorTexture: GPUTexture | null = null;
+	private quarterColorView: GPUTextureView | null = null;
+	private quarterDepthTexture: GPUTexture | null = null;
+	private quarterDepthView: GPUTextureView | null = null;
+	private quarterWidth = 0;
+	private quarterHeight = 0;
+	private softDownsampleUniformBuffer: GPUBuffer | null = null;
+	private softUpsampleUniformBuffer: GPUBuffer | null = null;
+	private readonly softDownsampleStaging = new ArrayBuffer(32);
+	private readonly softDownsampleU32 = new Uint32Array(this.softDownsampleStaging);
+	private readonly softDownsampleF32 = new Float32Array(this.softDownsampleStaging);
+	private readonly softUpsampleStaging = new ArrayBuffer(32);
+	private readonly softUpsampleU32 = new Uint32Array(this.softUpsampleStaging);
+	private readonly softUpsampleF32 = new Float32Array(this.softUpsampleStaging);
+	private softDownsampleBindGroup: CachedDepthBindGroup = createCachedDepthBindGroup();
+	private softUpsampleBindGroup: CachedDepthBindGroup = createCachedDepthBindGroup();
+
+	//GPU simulated particles & screen-space depth collision
 	private particlePool: ManagedBuffer = createManagedBuffer();
 	private particleUpload: ManagedBuffer = createManagedBuffer();
 	private particleKernelBindGroups: [CachedBindGroup, CachedBindGroup] = [createCachedBindGroup(), createCachedBindGroup()];
+	private particleCollisionBindGroups: [CachedBindGroup, CachedBindGroup] = [createCachedBindGroup(), createCachedBindGroup()];
+	private copyCollisionBindGroup: CachedDepthBindGroup = createCachedDepthBindGroup();
 	private particlePushBytes = new Uint8Array(TFX_ABI.GPU_PARTICLE_PUSH_SIZE);
 	private particleDispatchSlots = new Uint32Array(0);
+	private particleDispatchKeys = new Uint32Array(0);
 	private particleDispatchCount = 0;
+
+	private depthCollisionEnabled = false;
+	private collisionGroundHeight = 0;
+	private collisionDefaultBounce = 0.5;
+	private collisionDefaultFriction = 0.85;
+	private readonly collisionKeyModes = new Map<number, TimelineFXDepthCollisionKeyMode>();
+	private collisionDepthBuffer: ManagedBuffer = createManagedBuffer();
+	private collisionUniformBuffer: GPUBuffer | null = null;
+	private collisionCopyUniformBuffer: GPUBuffer | null = null;
+	private readonly collisionUniformStaging = new ArrayBuffer(COLLISION_UNIFORM_SIZE);
+	private readonly collisionUniformF32 = new Float32Array(this.collisionUniformStaging);
+	private readonly collisionUniformU32 = new Uint32Array(this.collisionUniformStaging);
+	private readonly collisionCopyStaging = new Uint32Array(4);
+	private readonly tempViewProj = new Float32Array(16);
+	private readonly tempInvViewProj = new Float32Array(16);
 
 	//Baked sprite data playback
 	private bakedColorRamps: GPUTexture | null = null;
@@ -222,69 +358,157 @@ export class TimelineFXWebGPURenderer {
 	constructor(device: GPUDevice, options: TimelineFXWebGPURendererOptions = {}) {
 		this.device = device;
 		this.queue = device.queue;
-		this.atlas = new TimelineFXAtlasManager(device);
+		const shared = options.sharedFrom;
+		this.ownsAtlas = !shared && !options.atlas;
+		this.ownsPipelines = !shared;
+		this.atlas = shared?.atlas ?? options.atlas ?? new TimelineFXAtlasManager(device);
 
-		const shaderOverrides = options.shaders ?? {};
-		for (const entryPoint of Object.keys(TFX_WGSL_SHADERS) as TfxShaderEntryPoint[]) {
-			const code = shaderOverrides[entryPoint] ?? TFX_WGSL_SHADERS[entryPoint];
-			this.shaderModules.set(entryPoint, device.createShaderModule({ label: entryPoint, code }));
+		if (shared) {
+			this.shaderModules = shared.shaderModules;
+			this.pipelineSets = shared.pipelineSets;
+			this.softPipelineSets = shared.softPipelineSets;
+			this.billboardLayout = shared.billboardLayout;
+			this.softBillboardLayout = shared.softBillboardLayout;
+			this.bakedBillboardLayout = shared.bakedBillboardLayout;
+			this.ribbonLayout = shared.ribbonLayout;
+			this.softRibbonLayout = shared.softRibbonLayout;
+			this.softDepthDownsampleLayout = shared.softDepthDownsampleLayout;
+			this.softUpsampleLayout = shared.softUpsampleLayout;
+			this.softDepthDownsamplePipeline = shared.softDepthDownsamplePipeline;
+			this.particleKernelLayout = shared.particleKernelLayout;
+			this.particleCollisionLayout = shared.particleCollisionLayout;
+			this.copyCollisionDepthLayout = shared.copyCollisionDepthLayout;
+			this.ribbonComputeLayout = shared.ribbonComputeLayout;
+			this.playbackLayout = shared.playbackLayout;
+			this.particleKernel = shared.particleKernel;
+			this.particleCollisionKernel = shared.particleCollisionKernel;
+			this.copyCollisionDepthPipeline = shared.copyCollisionDepthPipeline;
+			this.ribbonComputePipeline = shared.ribbonComputePipeline;
+			this.trailComputePipeline = shared.trailComputePipeline;
+			this.spritePlaybackPipeline = shared.spritePlaybackPipeline;
+			this.ribbonPlaybackPipeline = shared.ribbonPlaybackPipeline;
+			this.atlasSampler = shared.atlasSampler;
+		} else {
+			this.shaderModules = new Map();
+			this.pipelineSets = new Map();
+			this.softPipelineSets = new Map();
+			const shaderOverrides = options.shaders ?? {};
+			for (const entryPoint of Object.keys(TFX_WGSL_SHADERS) as TfxShaderEntryPoint[]) {
+				const code = shaderOverrides[entryPoint] ?? TFX_WGSL_SHADERS[entryPoint];
+				this.shaderModules.set(entryPoint, device.createShaderModule({ label: entryPoint, code }));
+			}
+
+			this.billboardLayout = this.createRenderLayout(4, TFX_ABI.DRAW_CONSTANTS_SIZE, "TFX Billboard Layout", false);
+			this.softBillboardLayout = this.createRenderLayout(4, TFX_ABI.DRAW_CONSTANTS_SIZE, "TFX Soft Billboard Layout", true);
+			this.bakedBillboardLayout = this.createRenderLayout(3, TFX_ABI.DRAW_CONSTANTS_SIZE, "TFX Baked Billboard Layout", false);
+			this.ribbonLayout = this.createRenderLayout(5, TFX_ABI.RIBBON_BUCKET_GLOBALS_SIZE, "TFX Ribbon Layout", false);
+			this.softRibbonLayout = this.createRenderLayout(5, TFX_ABI.RIBBON_BUCKET_GLOBALS_SIZE, "TFX Soft Ribbon Layout", true);
+
+			this.softDepthDownsampleLayout = device.createBindGroupLayout({
+				label: "TFX Soft Depth Downsample Layout",
+				entries: [
+					{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float", viewDimension: "2d" } },
+					{ binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform", minBindingSize: 32 } }
+				]
+			});
+			this.softUpsampleLayout = device.createBindGroupLayout({
+				label: "TFX Soft Upsample Layout",
+				entries: [
+					{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float", viewDimension: "2d" } },
+					{ binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float", viewDimension: "2d" } },
+					{ binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float", viewDimension: "2d" } },
+					{ binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform", minBindingSize: 32 } }
+				]
+			});
+			this.softDepthDownsamplePipeline = device.createRenderPipeline({
+				label: "soft_depth_downsample",
+				layout: device.createPipelineLayout({ bindGroupLayouts: [this.softDepthDownsampleLayout] }),
+				vertex: {
+					module: this.shaderModules.get("soft_fullscreen_vertex")!,
+					entryPoint: "soft_fullscreen_vertex"
+				},
+				fragment: {
+					module: this.shaderModules.get("soft_depth_downsample_fragment")!,
+					entryPoint: "soft_depth_downsample_fragment",
+					targets: [{ format: "r32float" }]
+				},
+				primitive: { topology: "triangle-list", cullMode: "none" }
+			});
+
+			this.particleKernelLayout = device.createBindGroupLayout({
+				label: "TFX Particle Kernel Layout",
+				entries: [
+					{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+					{ binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+					{ binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+					{ binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+					{ binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: TFX_ABI.GPU_PARTICLE_PUSH_SIZE } }
+				]
+			});
+			this.particleCollisionLayout = device.createBindGroupLayout({
+				label: "TFX Particle Collision Layout",
+				entries: [
+					{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+					{ binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+					{ binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+					{ binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+					{ binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: COLLISION_PUSH_SIZE } },
+					{ binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform", minBindingSize: COLLISION_UNIFORM_SIZE } },
+					{ binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } }
+				]
+			});
+			this.copyCollisionDepthLayout = device.createBindGroupLayout({
+				label: "TFX Copy Collision Depth Layout",
+				entries: [
+					{ binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float", viewDimension: "2d" } },
+					{ binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+					{ binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform", minBindingSize: 16 } }
+				]
+			});
+			this.ribbonComputeLayout = device.createBindGroupLayout({
+				label: "TFX Ribbon Compute Layout",
+				entries: [
+					{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+					{ binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+					{ binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+					{ binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+					{ binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+					{ binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+					{ binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: TFX_ABI.RIBBON_BUCKET_GLOBALS_SIZE } }
+				]
+			});
+			this.playbackLayout = device.createBindGroupLayout({
+				label: "TFX Playback Layout",
+				entries: [
+					{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+					{ binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+					{ binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+					{ binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+					{ binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+					{ binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: 0 } }
+				]
+			});
+
+			this.particleKernel = this.createComputePipeline("simulate_particles", this.particleKernelLayout);
+			this.particleCollisionKernel = this.createComputePipeline("simulate_particles_collision", this.particleCollisionLayout);
+			this.copyCollisionDepthPipeline = this.createComputePipeline("copy_collision_depth", this.copyCollisionDepthLayout);
+			this.ribbonComputePipeline = this.createComputePipeline("tfx_ribbon_compute", this.ribbonComputeLayout);
+			this.trailComputePipeline = this.createComputePipeline("tfx_trail_compute", this.ribbonComputeLayout);
+			this.spritePlaybackPipeline = this.createComputePipeline("tfx_sprite_playback", this.playbackLayout);
+			this.ribbonPlaybackPipeline = this.createComputePipeline("tfx_ribbon_playback", this.playbackLayout);
+
+			this.atlasSampler = device.createSampler({
+				label: "TFX Atlas Sampler",
+				magFilter: "linear",
+				minFilter: "linear",
+				mipmapFilter: "linear"
+			});
 		}
-
-		this.billboardLayout = this.createRenderLayout(4, TFX_ABI.DRAW_CONSTANTS_SIZE, "TFX Billboard Layout");
-		this.bakedBillboardLayout = this.createRenderLayout(3, TFX_ABI.DRAW_CONSTANTS_SIZE, "TFX Baked Billboard Layout");
-		this.ribbonLayout = this.createRenderLayout(5, TFX_ABI.RIBBON_BUCKET_GLOBALS_SIZE, "TFX Ribbon Layout");
-
-		this.particleKernelLayout = device.createBindGroupLayout({
-			label: "TFX Particle Kernel Layout",
-			entries: [
-				{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-				{ binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-				{ binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-				{ binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-				{ binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: TFX_ABI.GPU_PARTICLE_PUSH_SIZE } }
-			]
-		});
-		this.ribbonComputeLayout = device.createBindGroupLayout({
-			label: "TFX Ribbon Compute Layout",
-			entries: [
-				{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-				{ binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-				{ binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-				{ binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-				{ binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-				{ binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-				{ binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: TFX_ABI.RIBBON_BUCKET_GLOBALS_SIZE } }
-			]
-		});
-		this.playbackLayout = device.createBindGroupLayout({
-			label: "TFX Playback Layout",
-			entries: [
-				{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-				{ binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-				{ binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-				{ binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-				{ binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-				{ binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: 0 } }
-			]
-		});
-
-		this.particleKernel = this.createComputePipeline("simulate_particles", this.particleKernelLayout);
-		this.ribbonComputePipeline = this.createComputePipeline("tfx_ribbon_compute", this.ribbonComputeLayout);
-		this.trailComputePipeline = this.createComputePipeline("tfx_trail_compute", this.ribbonComputeLayout);
-		this.spritePlaybackPipeline = this.createComputePipeline("tfx_sprite_playback", this.playbackLayout);
-		this.ribbonPlaybackPipeline = this.createComputePipeline("tfx_ribbon_playback", this.playbackLayout);
-
-		this.atlasSampler = device.createSampler({
-			label: "TFX Atlas Sampler",
-			magFilter: "linear",
-			minFilter: "linear",
-			mipmapFilter: "linear"
-		});
 
 		this.ensureUniformBlocks(INITIAL_UNIFORM_BLOCKS);
 	}
 
-	private createRenderLayout(storageCount: number, drawBlockSize: number, label: string): GPUBindGroupLayout {
+	private createRenderLayout(storageCount: number, drawBlockSize: number, label: string, includeSoftDepth: boolean): GPUBindGroupLayout {
 		const entries: GPUBindGroupLayoutEntry[] = [];
 		for (let binding = 0; binding < storageCount; binding++) {
 			entries.push({ binding, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } });
@@ -297,6 +521,13 @@ export class TimelineFXWebGPURenderer {
 			{ binding: 8, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float", viewDimension: "2d-array" } },
 			{ binding: 9, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } }
 		);
+		if (includeSoftDepth) {
+			entries.push({
+				binding: 11,
+				visibility: GPUShaderStage.FRAGMENT,
+				texture: { sampleType: "unfilterable-float", viewDimension: "2d" }
+			});
+		}
 		return this.device.createBindGroupLayout({ label, entries });
 	}
 
@@ -401,6 +632,193 @@ export class TimelineFXWebGPURenderer {
 		set = { billboardCutout, billboardBlended, ribbonCutout, ribbonBlended, bakedBillboard };
 		this.pipelineSets.set(key, set);
 		return set;
+	}
+
+	private getOrCreateSoftPipelineSet(colorFormat: GPUTextureFormat, sampleCount = 1): SoftPipelineSet {
+		const key = `${colorFormat}|s${sampleCount}`;
+		let set = this.softPipelineSets.get(key);
+		if (set) {
+			return set;
+		}
+		const targetNoDepth: TimelineFXRenderTargetConfig = {
+			colorFormat,
+			depthFormat: null,
+			sampleCount
+		};
+		const bbVert: [TfxShaderEntryPoint, TfxShaderEntryPoint] = ["tfx_billboard_vertex", "tfx_billboard_lit_vertex"];
+		const bbSoftFrag: [TfxShaderEntryPoint, TfxShaderEntryPoint] = ["soft_billboard_fragment", "soft_billboard_lit_fragment"];
+		const rbVert: [TfxShaderEntryPoint, TfxShaderEntryPoint] = ["tfx_ribbon_vertex", "tfx_ribbon_lit_vertex"];
+		const rbSoftFrag: [TfxShaderEntryPoint, TfxShaderEntryPoint] = ["soft_ribbon_fragment", "soft_ribbon_lit_fragment"];
+
+		const billboardBlended: [GPURenderPipeline[], GPURenderPipeline[]] = [[], []];
+		const ribbonBlended: [GPURenderPipeline[], GPURenderPipeline[]] = [[], []];
+		for (let lit = 0; lit < 2; lit++) {
+			for (let mode = 0; mode < 4; mode++) {
+				billboardBlended[lit].push(this.createRenderPipeline(bbVert[lit], bbSoftFrag[lit], this.softBillboardLayout, targetNoDepth, false, mode));
+				ribbonBlended[lit].push(this.createRenderPipeline(rbVert[lit], rbSoftFrag[lit], this.softRibbonLayout, targetNoDepth, false, mode));
+			}
+		}
+
+		const upsample = this.device.createRenderPipeline({
+			label: `soft_upsample/${colorFormat}`,
+			layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.softUpsampleLayout] }),
+			vertex: {
+				module: this.shaderModules.get("soft_fullscreen_vertex")!,
+				entryPoint: "soft_fullscreen_vertex"
+			},
+			fragment: {
+				module: this.shaderModules.get("soft_upsample_fragment")!,
+				entryPoint: "soft_upsample_fragment",
+				targets: [{
+					format: colorFormat,
+					blend: blendStateForMode(0)
+				}]
+			},
+			primitive: { topology: "triangle-list", cullMode: "none" },
+			multisample: { count: sampleCount }
+		});
+
+		set = { billboardBlended, ribbonBlended, upsample };
+		this.softPipelineSets.set(key, set);
+		return set;
+	}
+
+	setSoftLayerMasks(fullSoftMask: number, quarterSoftMask: number, quarterScale = 2): void {
+		const sanitizedFull = fullSoftMask | 0;
+		const sanitizedQuarter = (quarterSoftMask & ~sanitizedFull) | 0;
+		const sanitizedScale = Math.max(2, Math.min(4, Math.round(quarterScale)));
+		this.softLayerMask = sanitizedFull;
+		this.quarterSoftLayerMask = sanitizedQuarter;
+		this.softQuarterScale = sanitizedScale;
+	}
+
+	setDepthCollision(options: TimelineFXDepthCollisionOptions): void {
+		this.depthCollisionEnabled = options.enabled;
+		if (options.groundHeight !== undefined) {
+			this.collisionGroundHeight = options.groundHeight;
+		}
+		if (options.defaultBounce !== undefined) {
+			this.collisionDefaultBounce = options.defaultBounce;
+		}
+		if (options.defaultFriction !== undefined) {
+			this.collisionDefaultFriction = options.defaultFriction;
+		}
+		if (options.keyModes !== undefined) {
+			this.collisionKeyModes.clear();
+			for (const [keyStr, mode] of Object.entries(options.keyModes)) {
+				this.collisionKeyModes.set(Number(keyStr) >>> 0, {
+					bounce: mode.bounce,
+					friction: mode.friction
+				});
+			}
+		}
+	}
+
+	private ensureCollisionBuffers(minDepthBytes: number): void {
+		if (!this.collisionUniformBuffer) {
+			this.collisionUniformBuffer = this.device.createBuffer({
+				label: "TFX Collision Uniforms",
+				size: COLLISION_UNIFORM_SIZE,
+				usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+			});
+			this.bumpGeneration();
+		}
+		if (!this.collisionCopyUniformBuffer) {
+			this.collisionCopyUniformBuffer = this.device.createBuffer({
+				label: "TFX Collision Copy Uniforms",
+				size: 16,
+				usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+			});
+			this.bumpGeneration();
+		}
+		this.ensureBuffer(Math.max(16, minDepthBytes), GPUBufferUsage.STORAGE, this.collisionDepthBuffer);
+	}
+
+	private isLayerInMask(layer: number, mask: number): boolean {
+		return layer >= 0 && layer < 32 && ((mask & (1 << layer)) !== 0);
+	}
+
+	canUseSoftParticles(target: TimelineFXRenderTargetConfig): boolean {
+		return Boolean(
+			target.depthSampleView &&
+			(this.softLayerMask | this.quarterSoftLayerMask) !== 0 &&
+			(target.sampleCount ?? 1) === 1
+		);
+	}
+
+	private getCachedDepthBindGroup(cached: CachedDepthBindGroup, depthView: GPUTextureView): GPUBindGroup | null {
+		return cached.bindGroup &&
+			cached.generation === this.getCurrentGeneration() &&
+			cached.depthView === depthView
+			? cached.bindGroup
+			: null;
+	}
+
+	private createCachedDepthBindGroup(
+		cached: CachedDepthBindGroup,
+		depthView: GPUTextureView,
+		layout: GPUBindGroupLayout,
+		entries: GPUBindGroupEntry[]
+	): GPUBindGroup {
+		const gen = this.getCurrentGeneration();
+		cached.bindGroup = this.device.createBindGroup({ layout, entries });
+		cached.generation = gen;
+		cached.depthView = depthView;
+		return cached.bindGroup;
+	}
+
+	private ensureQuarterTargets(fullWidth: number, fullHeight: number): void {
+		const qWidth = Math.max(1, Math.ceil(fullWidth / this.softQuarterScale));
+		const qHeight = Math.max(1, Math.ceil(fullHeight / this.softQuarterScale));
+		if (this.quarterColorTexture && this.quarterDepthTexture && this.quarterWidth === qWidth && this.quarterHeight === qHeight) {
+			return;
+		}
+		if (this.quarterColorTexture) {
+			this.quarterColorTexture.destroy();
+			this.quarterColorTexture = null;
+			this.quarterColorView = null;
+		}
+		if (this.quarterDepthTexture) {
+			this.quarterDepthTexture.destroy();
+			this.quarterDepthTexture = null;
+			this.quarterDepthView = null;
+		}
+		this.quarterColorTexture = this.device.createTexture({
+			label: "TFX Quarter Soft Color",
+			size: { width: qWidth, height: qHeight },
+			format: "rgba16float",
+			usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+		});
+		this.quarterColorView = this.quarterColorTexture.createView();
+		this.quarterDepthTexture = this.device.createTexture({
+			label: "TFX Quarter Soft Depth",
+			size: { width: qWidth, height: qHeight },
+			format: "r32float",
+			usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+		});
+		this.quarterDepthView = this.quarterDepthTexture.createView();
+		this.quarterWidth = qWidth;
+		this.quarterHeight = qHeight;
+		this.bumpGeneration();
+	}
+
+	private ensureSoftUniformBuffers(): void {
+		if (!this.softDownsampleUniformBuffer) {
+			this.softDownsampleUniformBuffer = this.device.createBuffer({
+				label: "TFX Soft Depth Downsample Uniforms",
+				size: 32,
+				usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+			});
+			this.bumpGeneration();
+		}
+		if (!this.softUpsampleUniformBuffer) {
+			this.softUpsampleUniformBuffer = this.device.createBuffer({
+				label: "TFX Soft Upsample Uniforms",
+				size: 32,
+				usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+			});
+			this.bumpGeneration();
+		}
 	}
 
 	private bumpGeneration(): void {
@@ -801,11 +1219,15 @@ export class TimelineFXWebGPURenderer {
 			const heap = getHeapU8(mod);
 			this.particlePushBytes.set(heap.subarray(frame.gpuPushConstantsPtr, frame.gpuPushConstantsPtr + TFX_ABI.GPU_PARTICLE_PUSH_SIZE));
 			if (this.particleDispatchSlots.length < frame.gpuDispatchCount) {
-				this.particleDispatchSlots = new Uint32Array(frame.gpuDispatchCount + (frame.gpuDispatchCount >>> 1));
+				const nextLen = frame.gpuDispatchCount + (frame.gpuDispatchCount >>> 1);
+				this.particleDispatchSlots = new Uint32Array(nextLen);
+				this.particleDispatchKeys = new Uint32Array(nextLen);
 			}
 			const slotBase = frame.gpuDispatchSlotCountsPtr >>> 2;
+			const keyBase = frame.gpuDispatchKeysPtr >>> 2;
 			for (let i = 0; i < frame.gpuDispatchCount; i++) {
 				this.particleDispatchSlots[i] = u32[slotBase + i];
+				this.particleDispatchKeys[i] = keyBase ? u32[keyBase + i] : 0;
 			}
 			this.particleDispatchCount = frame.gpuDispatchCount;
 		}
@@ -881,7 +1303,10 @@ export class TimelineFXWebGPURenderer {
 		return block;
 	}
 
-	compute(encoder: GPUCommandEncoder, uniforms: TimelineFXUniforms): void {
+	compute(encoder: GPUCommandEncoder, uniforms: TimelineFXUniforms, collisionDepth?: TimelineFXCollisionDepthSource | null): void {
+		this.renderDrawBlock = 1;
+		this.frameViewUniformsReady = false;
+
 		let computeBlocks = 0;
 		for (let i = 0; i < this.particleDispatchCount; i++) {
 			if (this.particleDispatchSlots[i] > 0) computeBlocks++;
@@ -898,33 +1323,134 @@ export class TimelineFXWebGPURenderer {
 			return;
 		}
 
+		//0. Capture half-res world depth buffer right before collision simulation (current frame, zero cutout particles yet)
+		const runCollision = this.depthCollisionEnabled && this.particleDispatchCount > 0
+			&& this.particlePool.buffer !== null && this.graphLookups.buffer !== null && this.particleUpload.buffer !== null;
+		if (runCollision) {
+			const hasDepthView = Boolean(collisionDepth?.depthSampleView && collisionDepth.width > 0 && collisionDepth.height > 0);
+			const halfWidth = hasDepthView ? Math.max(1, (collisionDepth!.width + 1) >>> 1) : 0;
+			const halfHeight = hasDepthView ? Math.max(1, (collisionDepth!.height + 1) >>> 1) : 0;
+			this.ensureCollisionBuffers(halfWidth * halfHeight * 4);
+
+			if (hasDepthView) {
+				const depthView = collisionDepth!.depthSampleView!;
+				const srcW = collisionDepth!.width >>> 0;
+				const srcH = collisionDepth!.height >>> 0;
+				this.collisionCopyStaging[0] = srcW;
+				this.collisionCopyStaging[1] = srcH;
+				this.collisionCopyStaging[2] = halfWidth >>> 0;
+				this.collisionCopyStaging[3] = halfHeight >>> 0;
+				this.queue.writeBuffer(this.collisionCopyUniformBuffer!, 0, this.collisionCopyStaging);
+
+				let copyBg = this.getCachedDepthBindGroup(this.copyCollisionBindGroup, depthView);
+				if (!copyBg) {
+					copyBg = this.createCachedDepthBindGroup(
+						this.copyCollisionBindGroup,
+						depthView,
+						this.copyCollisionDepthLayout,
+						[
+							{ binding: 0, resource: depthView },
+							{ binding: 1, resource: { buffer: this.collisionDepthBuffer.buffer! } },
+							{ binding: 2, resource: { buffer: this.collisionCopyUniformBuffer! } }
+						]
+					);
+				}
+				const copyPass = encoder.beginComputePass({ label: "TimelineFX Copy Collision Depth" });
+				copyPass.setPipeline(this.copyCollisionDepthPipeline);
+				copyPass.setBindGroup(0, copyBg);
+				copyPass.dispatchWorkgroups(Math.ceil(halfWidth / 8), Math.ceil(halfHeight / 8), 1);
+				copyPass.end();
+
+				multiplyMat4(uniforms.projection, uniforms.view, this.tempViewProj);
+				const invertible = invertMat4(this.tempViewProj, this.tempInvViewProj);
+				if (invertible) {
+					this.collisionUniformF32.set(this.tempViewProj, 0);
+					this.collisionUniformF32.set(this.tempInvViewProj, 16);
+					this.collisionUniformF32[32] = uniforms.cameraPosition[0];
+					this.collisionUniformF32[33] = uniforms.cameraPosition[1];
+					this.collisionUniformF32[34] = uniforms.cameraPosition[2];
+					this.collisionUniformF32[35] = uniforms.projection[10];
+					this.collisionUniformF32[36] = uniforms.projection[14];
+					this.collisionUniformF32[37] = 1 / Math.max(1, srcW);
+					this.collisionUniformF32[38] = 1 / Math.max(1, srcH);
+					this.collisionUniformF32[39] = collisionDepth!.depthCompare === "greater-equal" ? -1 : 1;
+					this.collisionUniformU32[40] = halfWidth >>> 0;
+					this.collisionUniformU32[41] = halfHeight >>> 0;
+					this.collisionUniformU32[42] = srcW;
+					this.collisionUniformU32[43] = srcH;
+					this.collisionUniformU32[44] = 0;
+					this.collisionUniformU32[45] = 0;
+					this.collisionUniformU32[46] = 0;
+					this.collisionUniformU32[47] = 0;
+				} else {
+					this.collisionUniformU32.fill(0);
+				}
+			} else {
+				this.collisionUniformU32.fill(0);
+			}
+			this.queue.writeBuffer(this.collisionUniformBuffer!, 0, this.collisionUniformStaging);
+		}
+
 		const pass = encoder.beginComputePass({ label: "TimelineFX Compute" });
 		let block = renderBlocks;
 
-		//1. GPU particle kernel
+		//1. GPU particle kernel (stock or depth-buffer collision hook)
 		if (this.particleDispatchCount > 0 && this.particlePool.buffer && this.graphLookups.buffer && this.particleUpload.buffer) {
 			const current = this.currentInstanceBuffer;
-			const bindGroup = this.getCachedBindGroup(this.particleKernelBindGroups[current]) ?? this.createCachedBindGroup(
-				this.particleKernelBindGroups[current],
-				this.particleKernelLayout,
-				[
-					{ binding: 0, resource: { buffer: this.particlePool.buffer } },
-					{ binding: 1, resource: { buffer: this.instanceBuffers[current].buffer! } },
-					{ binding: 2, resource: { buffer: this.graphLookups.buffer } },
-					{ binding: 3, resource: { buffer: this.particleUpload.buffer } },
-					{ binding: 6, resource: { buffer: this.uniforms.buffer!, size: TFX_ABI.GPU_PARTICLE_PUSH_SIZE } }
-				]
-			);
-			pass.setPipeline(this.particleKernel);
-			for (let index = 0; index < this.particleDispatchCount; index++) {
-				const slotCount = this.particleDispatchSlots[index];
-				if (slotCount === 0) continue;
-				const offset = block * UNIFORM_BLOCK_SIZE;
-				this.uniformStaging.set(this.particlePushBytes, offset);
-				this.uniformStagingU32[offset >>> 2] = index;
-				pass.setBindGroup(0, bindGroup, [offset]);
-				pass.dispatchWorkgroups(Math.ceil(slotCount / 256), 1, 1);
-				block++;
+			if (runCollision) {
+				const bindGroup = this.getCachedBindGroup(this.particleCollisionBindGroups[current]) ?? this.createCachedBindGroup(
+					this.particleCollisionBindGroups[current],
+					this.particleCollisionLayout,
+					[
+						{ binding: 0, resource: { buffer: this.particlePool.buffer } },
+						{ binding: 1, resource: { buffer: this.instanceBuffers[current].buffer! } },
+						{ binding: 2, resource: { buffer: this.graphLookups.buffer } },
+						{ binding: 3, resource: { buffer: this.particleUpload.buffer } },
+						{ binding: 6, resource: { buffer: this.uniforms.buffer!, size: COLLISION_PUSH_SIZE } },
+						{ binding: 7, resource: { buffer: this.collisionUniformBuffer!, size: COLLISION_UNIFORM_SIZE } },
+						{ binding: 8, resource: { buffer: this.collisionDepthBuffer.buffer! } }
+					]
+				);
+				pass.setPipeline(this.particleCollisionKernel);
+				for (let index = 0; index < this.particleDispatchCount; index++) {
+					const slotCount = this.particleDispatchSlots[index];
+					if (slotCount === 0) continue;
+					const offset = block * UNIFORM_BLOCK_SIZE;
+					const f32Base = offset >>> 2;
+					const mode = this.collisionKeyModes.get(this.particleDispatchKeys[index]);
+					this.uniformStaging.set(this.particlePushBytes, offset);
+					this.uniformStagingU32[f32Base + 0] = index;
+					this.uniformStagingF32[f32Base + 16] = this.collisionGroundHeight;
+					this.uniformStagingF32[f32Base + 17] = mode ? mode.bounce : this.collisionDefaultBounce;
+					this.uniformStagingF32[f32Base + 18] = mode ? mode.friction : this.collisionDefaultFriction;
+					this.uniformStagingU32[f32Base + 19] = 0;
+					pass.setBindGroup(0, bindGroup, [offset]);
+					pass.dispatchWorkgroups(Math.ceil(slotCount / 256), 1, 1);
+					block++;
+				}
+			} else {
+				const bindGroup = this.getCachedBindGroup(this.particleKernelBindGroups[current]) ?? this.createCachedBindGroup(
+					this.particleKernelBindGroups[current],
+					this.particleKernelLayout,
+					[
+						{ binding: 0, resource: { buffer: this.particlePool.buffer } },
+						{ binding: 1, resource: { buffer: this.instanceBuffers[current].buffer! } },
+						{ binding: 2, resource: { buffer: this.graphLookups.buffer } },
+						{ binding: 3, resource: { buffer: this.particleUpload.buffer } },
+						{ binding: 6, resource: { buffer: this.uniforms.buffer!, size: TFX_ABI.GPU_PARTICLE_PUSH_SIZE } }
+					]
+				);
+				pass.setPipeline(this.particleKernel);
+				for (let index = 0; index < this.particleDispatchCount; index++) {
+					const slotCount = this.particleDispatchSlots[index];
+					if (slotCount === 0) continue;
+					const offset = block * UNIFORM_BLOCK_SIZE;
+					this.uniformStaging.set(this.particlePushBytes, offset);
+					this.uniformStagingU32[offset >>> 2] = index;
+					pass.setBindGroup(0, bindGroup, [offset]);
+					pass.dispatchWorkgroups(Math.ceil(slotCount / 256), 1, 1);
+					block++;
+				}
 			}
 			this.particleDispatchCount = 0;
 		}
@@ -987,7 +1513,7 @@ export class TimelineFXWebGPURenderer {
 		this.writeUniformBlocks(renderBlocks, block);
 	}
 
-	private writeViewUniforms(uniforms: TimelineFXUniforms): void {
+	private writeViewUniforms(uniforms: TimelineFXUniforms, depthCompare: GPUCompareFunction = "less-equal"): void {
 		const f32 = this.uniformStagingF32;
 		const u32 = this.uniformStagingU32;
 		f32.set(uniforms.view, 0);
@@ -1000,23 +1526,23 @@ export class TimelineFXWebGPURenderer {
 		f32[37] = uniforms.cameraPosition[0];
 		f32[38] = uniforms.cameraPosition[1];
 		f32[39] = uniforms.cameraPosition[2];
-		//tfx_view_light_t at byte offset 160 (float index 40)
+		//tfx_view_light_t at byte offset 160 (float index 40); .w padding slots carry soft-particle depth params
 		f32[40] = uniforms.light.direction[0];
 		f32[41] = uniforms.light.direction[1];
 		f32[42] = uniforms.light.direction[2];
-		f32[43] = 0;
+		f32[43] = uniforms.softDistance > 0 ? 1 / uniforms.softDistance : 0;
 		f32[44] = uniforms.light.color[0];
 		f32[45] = uniforms.light.color[1];
 		f32[46] = uniforms.light.color[2];
-		f32[47] = 0;
+		f32[47] = uniforms.projection[10];
 		f32[48] = uniforms.light.skyColor[0];
 		f32[49] = uniforms.light.skyColor[1];
 		f32[50] = uniforms.light.skyColor[2];
-		f32[51] = 0;
+		f32[51] = uniforms.projection[14];
 		f32[52] = uniforms.light.groundColor[0];
 		f32[53] = uniforms.light.groundColor[1];
 		f32[54] = uniforms.light.groundColor[2];
-		f32[55] = 0;
+		f32[55] = depthCompare === "greater-equal" ? -1 : 1;
 	}
 
 	private drawInstanceRange(
@@ -1047,7 +1573,8 @@ export class TimelineFXWebGPURenderer {
 		isLive: boolean,
 		imageData: GPUBuffer,
 		colorRampsView: GPUTextureView,
-		writesDepth: boolean
+		writesDepth: boolean,
+		skipLayerMask: number
 	): void {
 		let bindGroup = this.getCachedBindGroup(set.renderBindGroup);
 		if (!bindGroup) {
@@ -1072,6 +1599,9 @@ export class TimelineFXWebGPURenderer {
 			if (layerWritesDepth !== writesDepth) {
 				continue;
 			}
+			if (!writesDepth && skipLayerMask !== 0 && this.isLayerInMask(bucket.layer, skipLayerMask)) {
+				continue;
+			}
 			const lit = (flags & TFX_LAYER_FLAGS.LIT) !== 0 ? 1 : 0;
 			const blendMode = (flags & TFX_LAYER_FLAGS.BLEND_MASK) >>> 2;
 			const pipeline = writesDepth ? pipelines.ribbonCutout[lit] : pipelines.ribbonBlended[lit][blendMode];
@@ -1085,6 +1615,32 @@ export class TimelineFXWebGPURenderer {
 		}
 	}
 
+	private hasLayerMaskWork(mask: number): boolean {
+		if (mask === 0 || this.atlas.view === null || this.colorRampsView === null || this.imageData.buffer === null) {
+			return false;
+		}
+		if (this.instanceCount > 0 && this.emitterProperties.buffer !== null) {
+			for (let layer = 0; layer < this.libraryLayerCount; layer++) {
+				if (this.layerKeyCounts[layer] === 0) continue;
+				if ((this.layerFlags[layer] & TFX_LAYER_FLAGS.WRITES_DEPTH) !== 0) continue;
+				if (this.isLayerInMask(layer, mask)) {
+					return true;
+				}
+			}
+		}
+		if (this.liveRibbons.active) {
+			for (let i = 0; i < this.liveRibbons.bucketCount; i++) {
+				const layer = this.liveRibbons.buckets[i].layer;
+				const flags = this.layerFlags[layer] ?? 0;
+				if ((flags & TFX_LAYER_FLAGS.WRITES_DEPTH) !== 0) continue;
+				if (this.isLayerInMask(layer, mask)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	get hasDrawableWork(): boolean {
 		return this.atlas.view !== null && (
 			this.instanceCount > 0 ||
@@ -1094,12 +1650,62 @@ export class TimelineFXWebGPURenderer {
 		);
 	}
 
+	get hasFullSoftWork(): boolean {
+		return this.hasLayerMaskWork(this.softLayerMask);
+	}
+
+	get hasQuarterSoftWork(): boolean {
+		return this.hasLayerMaskWork(this.quarterSoftLayerMask);
+	}
+
+	get hasSoftWork(): boolean {
+		return this.hasFullSoftWork || this.hasQuarterSoftWork;
+	}
+
+	hasRegularWork(useSoft: boolean): boolean {
+		if (!this.hasDrawableWork) {
+			return false;
+		}
+		if (!useSoft) {
+			return true;
+		}
+		if (this.playbackSpriteCount > 0 || this.bakedRibbons.active) {
+			return true;
+		}
+		const anySoftMask = this.softLayerMask | this.quarterSoftLayerMask;
+		if (anySoftMask === 0) {
+			return true;
+		}
+		if (this.instanceCount > 0 && this.colorRampsView !== null && this.imageData.buffer !== null && this.emitterProperties.buffer !== null) {
+			for (let layer = 0; layer < this.libraryLayerCount; layer++) {
+				if (this.layerKeyCounts[layer] === 0) continue;
+				const writesDepth = (this.layerFlags[layer] & TFX_LAYER_FLAGS.WRITES_DEPTH) !== 0;
+				if (writesDepth || !this.isLayerInMask(layer, anySoftMask)) {
+					return true;
+				}
+			}
+		}
+		if (this.liveRibbons.active && this.colorRampsView !== null && this.imageData.buffer !== null) {
+			for (let i = 0; i < this.liveRibbons.bucketCount; i++) {
+				const layer = this.liveRibbons.buckets[i].layer;
+				const flags = this.layerFlags[layer] ?? 0;
+				const writesDepth = (flags & TFX_LAYER_FLAGS.WRITES_DEPTH) !== 0;
+				if (writesDepth || !this.isLayerInMask(layer, anySoftMask)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	render(pass: GPURenderPassEncoder, target: TimelineFXRenderTargetConfig, uniforms: TimelineFXUniforms): void {
 		if (!this.hasDrawableWork) {
 			return;
 		}
+		const skipSoftMask = this.canUseSoftParticles(target) ? (this.softLayerMask | this.quarterSoftLayerMask) : 0;
+
 		this.ensureUniformBlocks(this.countRenderBlocks());
-		this.writeViewUniforms(uniforms);
+		this.writeViewUniforms(uniforms, target.depthCompare);
 		let block = 1;
 
 		const pipelines = this.getOrCreatePipelineSet(target);
@@ -1133,6 +1739,9 @@ export class TimelineFXWebGPURenderer {
 					if (layerWritesDepth !== writesDepth || rangeCount === 0) {
 						continue;
 					}
+					if (!writesDepth && skipSoftMask !== 0 && this.isLayerInMask(layer, skipSoftMask)) {
+						continue;
+					}
 					const lit = (flags & TFX_LAYER_FLAGS.LIT) !== 0 ? 1 : 0;
 					const blendMode = (flags & TFX_LAYER_FLAGS.BLEND_MASK) >>> 2;
 					const pipeline = writesDepth ? pipelines.billboardCutout[lit] : pipelines.billboardBlended[lit][blendMode];
@@ -1150,7 +1759,7 @@ export class TimelineFXWebGPURenderer {
 			}
 
 			if (liveDataReady && this.liveRibbons.active) {
-				this.renderRibbons(pass, pipelines, this.liveRibbons, true, this.imageData.buffer!, this.colorRampsView!, writesDepth);
+				this.renderRibbons(pass, pipelines, this.liveRibbons, true, this.imageData.buffer!, this.colorRampsView!, writesDepth, skipSoftMask);
 			}
 
 			if (!this.bakedColorRampsView) {
@@ -1171,11 +1780,259 @@ export class TimelineFXWebGPURenderer {
 				block = this.drawInstanceRange(pass, bindGroup, 0, this.playbackSpriteCount, block);
 			}
 			if (this.bakedRibbons.active) {
-				this.renderRibbons(pass, pipelines, this.bakedRibbons, false, this.bakedImageData.buffer!, this.bakedColorRampsView, writesDepth);
+				this.renderRibbons(pass, pipelines, this.bakedRibbons, false, this.bakedImageData.buffer!, this.bakedColorRampsView, writesDepth, 0);
 			}
 		}
 
+		this.renderDrawBlock = block;
+		this.frameViewUniformsReady = true;
 		this.writeUniformBlocks(0, block);
+	}
+
+	private drawSoftLayers(
+		pass: GPURenderPassEncoder,
+		pipelines: SoftPipelineSet,
+		layerMask: number,
+		depthView: GPUTextureView,
+		billboardCache: [CachedDepthBindGroup, CachedDepthBindGroup],
+		ribbonCache: CachedDepthBindGroup,
+		block: number
+	): number {
+		const liveDataReady = this.colorRampsView !== null && this.imageData.buffer !== null && this.emitterProperties.buffer !== null;
+		if (!liveDataReady) {
+			return block;
+		}
+
+		if (this.instanceCount > 0) {
+			const current = this.currentInstanceBuffer;
+			let bindGroup = this.getCachedDepthBindGroup(billboardCache[current], depthView);
+			if (!bindGroup) {
+				const entries: GPUBindGroupEntry[] = [
+					{ binding: 0, resource: { buffer: this.instanceBuffers[current].buffer! } },
+					{ binding: 1, resource: { buffer: this.instanceBuffers[current ^ 1].buffer! } },
+					{ binding: 2, resource: { buffer: this.imageData.buffer! } },
+					{ binding: 3, resource: { buffer: this.emitterProperties.buffer! } }
+				];
+				this.appendRenderEntries(entries, TFX_ABI.DRAW_CONSTANTS_SIZE, this.colorRampsView!);
+				entries.push({ binding: 11, resource: depthView });
+				bindGroup = this.createCachedDepthBindGroup(billboardCache[current], depthView, this.softBillboardLayout, entries);
+			}
+			let boundPipeline: GPURenderPipeline | null = null;
+			for (let layer = 0; layer < this.libraryLayerCount; layer++) {
+				const flags = this.layerFlags[layer];
+				if ((flags & TFX_LAYER_FLAGS.WRITES_DEPTH) !== 0) continue;
+				if (!this.isLayerInMask(layer, layerMask)) continue;
+				const rangeCount = this.layerKeyCounts[layer];
+				if (rangeCount === 0) continue;
+				const lit = (flags & TFX_LAYER_FLAGS.LIT) !== 0 ? 1 : 0;
+				const blendMode = (flags & TFX_LAYER_FLAGS.BLEND_MASK) >>> 2;
+				const pipeline = pipelines.billboardBlended[lit][blendMode];
+				if (pipeline !== boundPipeline) {
+					pass.setPipeline(pipeline);
+					boundPipeline = pipeline;
+				}
+				const startRange = this.layerKeyOffsets[layer];
+				for (let r = startRange; r < startRange + rangeCount; r++) {
+					const range = this.keyRanges[r];
+					block = this.drawInstanceRange(pass, bindGroup, range.cpuStart, range.cpuCount, block);
+					block = this.drawInstanceRange(pass, bindGroup, range.gpuStart, range.gpuCount, block);
+				}
+			}
+		}
+
+		if (this.liveRibbons.active && this.graphLookups.buffer) {
+			let bindGroup = this.getCachedDepthBindGroup(ribbonCache, depthView);
+			if (!bindGroup) {
+				const entries: GPUBindGroupEntry[] = [
+					{ binding: 0, resource: { buffer: this.liveRibbons.vertices.buffer! } },
+					{ binding: 1, resource: { buffer: this.liveRibbons.instances.buffer! } },
+					{ binding: 2, resource: { buffer: this.liveRibbons.emitters.buffer! } },
+					{ binding: 3, resource: { buffer: this.graphLookups.buffer } },
+					{ binding: 4, resource: { buffer: this.imageData.buffer! } }
+				];
+				this.appendRenderEntries(entries, TFX_ABI.RIBBON_BUCKET_GLOBALS_SIZE, this.colorRampsView!);
+				entries.push({ binding: 11, resource: depthView });
+				bindGroup = this.createCachedDepthBindGroup(ribbonCache, depthView, this.softRibbonLayout, entries);
+			}
+			pass.setIndexBuffer(this.liveRibbons.indices.buffer!, "uint32");
+			let boundPipeline: GPURenderPipeline | null = null;
+			for (let i = 0; i < this.liveRibbons.bucketCount; i++) {
+				const bucket = this.liveRibbons.buckets[i];
+				const flags = this.layerFlags[bucket.layer] ?? 0;
+				if ((flags & TFX_LAYER_FLAGS.WRITES_DEPTH) !== 0) continue;
+				if (!this.isLayerInMask(bucket.layer, layerMask)) continue;
+				const lit = (flags & TFX_LAYER_FLAGS.LIT) !== 0 ? 1 : 0;
+				const blendMode = (flags & TFX_LAYER_FLAGS.BLEND_MASK) >>> 2;
+				const pipeline = pipelines.ribbonBlended[lit][blendMode];
+				if (pipeline !== boundPipeline) {
+					pass.setPipeline(pipeline);
+					boundPipeline = pipeline;
+				}
+				const offset = (this.liveRibbons.firstGlobalsBlock + i) * UNIFORM_BLOCK_SIZE;
+				pass.setBindGroup(0, bindGroup, [offset]);
+				pass.drawIndexed(bucket.indexCount, 1, bucket.indexOffset, 0, 0);
+			}
+		}
+
+		return block;
+	}
+
+	renderSoftPasses(encoder: GPUCommandEncoder, target: TimelineFXSoftPassTarget, uniforms: TimelineFXUniforms): void {
+		if (!this.canUseSoftParticles(target)) {
+			return;
+		}
+		const doFull = this.hasFullSoftWork;
+		const doQuarter = this.hasQuarterSoftWork;
+		if (!doFull && !doQuarter) {
+			return;
+		}
+
+		const depthView = target.depthSampleView!;
+		const sampleCount = target.sampleCount ?? 1;
+		const depthCompare = target.depthCompare ?? "less-equal";
+
+		if (!this.frameViewUniformsReady) {
+			this.ensureUniformBlocks(this.countRenderBlocks());
+			this.writeViewUniforms(uniforms, depthCompare);
+			this.renderDrawBlock = 1;
+			this.writeUniformBlocks(0, 1);
+			this.frameViewUniformsReady = true;
+		}
+
+		const startBlock = this.renderDrawBlock;
+		let block = startBlock;
+		const fullPipelines = this.getOrCreateSoftPipelineSet(target.colorFormat, sampleCount);
+
+		//1. Full-resolution soft particle layers (color-only pass sampling scene depth directly)
+		if (doFull) {
+			const fullPass = encoder.beginRenderPass({
+				label: "TimelineFX Full Soft Render",
+				colorAttachments: [{
+					view: target.colorView,
+					resolveTarget: target.resolveTarget,
+					loadOp: "load",
+					storeOp: "store"
+				}]
+			});
+			block = this.drawSoftLayers(
+				fullPass,
+				fullPipelines,
+				this.softLayerMask,
+				depthView,
+				this.softBillboardFullBindGroups,
+				this.softRibbonFullBindGroup,
+				block
+			);
+			fullPass.end();
+		}
+
+		//2. Quarter-resolution soft particle layers: furthest-depth downsample -> low-res soft pass -> 4-tap bilateral upsample
+		if (doQuarter) {
+			this.ensureQuarterTargets(target.width, target.height);
+			this.ensureSoftUniformBuffers();
+
+			const depthSign = depthCompare === "greater-equal" ? -1 : 1;
+			this.softDownsampleU32[0] = target.width >>> 0;
+			this.softDownsampleU32[1] = target.height >>> 0;
+			this.softDownsampleU32[2] = this.quarterWidth >>> 0;
+			this.softDownsampleU32[3] = this.quarterHeight >>> 0;
+			this.softDownsampleF32[4] = depthSign;
+			this.softDownsampleF32[5] = 0;
+			this.softDownsampleF32[6] = 0;
+			this.softDownsampleF32[7] = 0;
+			this.queue.writeBuffer(this.softDownsampleUniformBuffer!, 0, this.softDownsampleStaging);
+
+			this.softUpsampleU32[0] = this.quarterWidth >>> 0;
+			this.softUpsampleU32[1] = this.quarterHeight >>> 0;
+			this.softUpsampleF32[2] = uniforms.projection[10];
+			this.softUpsampleF32[3] = uniforms.projection[14];
+			this.softUpsampleF32[4] = 400.0;
+			this.softUpsampleF32[5] = this.quarterWidth / Math.max(1, target.width);
+			this.softUpsampleF32[6] = this.quarterHeight / Math.max(1, target.height);
+			this.softUpsampleF32[7] = 0;
+			this.queue.writeBuffer(this.softUpsampleUniformBuffer!, 0, this.softUpsampleStaging);
+
+			//2a. Downsample full-res scene depth into r32float quarterDepthView (furthest depth per footprint)
+			let downsampleBg = this.getCachedDepthBindGroup(this.softDownsampleBindGroup, depthView);
+			if (!downsampleBg) {
+				downsampleBg = this.createCachedDepthBindGroup(
+					this.softDownsampleBindGroup,
+					depthView,
+					this.softDepthDownsampleLayout,
+					[
+						{ binding: 0, resource: depthView },
+						{ binding: 1, resource: { buffer: this.softDownsampleUniformBuffer! } }
+					]
+				);
+			}
+			const downsamplePass = encoder.beginRenderPass({
+				label: "TimelineFX Soft Depth Downsample",
+				colorAttachments: [{
+					view: this.quarterDepthView!,
+					loadOp: "clear",
+					clearValue: { r: depthSign > 0 ? 1 : 0, g: 0, b: 0, a: 1 },
+					storeOp: "store"
+				}]
+			});
+			downsamplePass.setPipeline(this.softDepthDownsamplePipeline);
+			downsamplePass.setBindGroup(0, downsampleBg);
+			downsamplePass.draw(3, 1, 0, 0);
+			downsamplePass.end();
+
+			//2b. Render quarter-soft layers into rgba16float quarterColorView against quarterDepthView
+			const quarterPipelines = this.getOrCreateSoftPipelineSet("rgba16float", 1);
+			const quarterPass = encoder.beginRenderPass({
+				label: "TimelineFX Quarter Soft Render",
+				colorAttachments: [{
+					view: this.quarterColorView!,
+					loadOp: "clear",
+					clearValue: { r: 0, g: 0, b: 0, a: 0 },
+					storeOp: "store"
+				}]
+			});
+			block = this.drawSoftLayers(
+				quarterPass,
+				quarterPipelines,
+				this.quarterSoftLayerMask,
+				this.quarterDepthView!,
+				this.softBillboardQuarterBindGroups,
+				this.softRibbonQuarterBindGroup,
+				block
+			);
+			quarterPass.end();
+
+			//2c. Depth-aware 4-tap bilateral upsample back onto full-res scene color
+			let upsampleBg = this.getCachedDepthBindGroup(this.softUpsampleBindGroup, depthView);
+			if (!upsampleBg) {
+				upsampleBg = this.createCachedDepthBindGroup(
+					this.softUpsampleBindGroup,
+					depthView,
+					this.softUpsampleLayout,
+					[
+						{ binding: 0, resource: this.quarterColorView! },
+						{ binding: 1, resource: this.quarterDepthView! },
+						{ binding: 2, resource: depthView },
+						{ binding: 3, resource: { buffer: this.softUpsampleUniformBuffer! } }
+					]
+				);
+			}
+			const upsamplePass = encoder.beginRenderPass({
+				label: "TimelineFX Soft Bilateral Upsample",
+				colorAttachments: [{
+					view: target.colorView,
+					resolveTarget: target.resolveTarget,
+					loadOp: "load",
+					storeOp: "store"
+				}]
+			});
+			upsamplePass.setPipeline(fullPipelines.upsample);
+			upsamplePass.setBindGroup(0, upsampleBg);
+			upsamplePass.draw(3, 1, 0, 0);
+			upsamplePass.end();
+		}
+
+		this.renderDrawBlock = block;
+		this.writeUniformBlocks(startBlock, block);
 	}
 
 	private releaseRibbonSet(set: RibbonSet): void {
@@ -1192,6 +2049,30 @@ export class TimelineFXWebGPURenderer {
 		set.active = false;
 	}
 
+	resetStageState(): void {
+		this.instanceCount = 0;
+		this.keyRangeCount = 0;
+		this.particleDispatchCount = 0;
+		this.releaseBuffer(this.particlePool);
+		this.releaseBuffer(this.particleUpload);
+		this.releaseBuffer(this.collisionDepthBuffer);
+		if (this.collisionUniformBuffer) {
+			this.collisionUniformBuffer.destroy();
+			this.collisionUniformBuffer = null;
+		}
+		if (this.collisionCopyUniformBuffer) {
+			this.collisionCopyUniformBuffer.destroy();
+			this.collisionCopyUniformBuffer = null;
+		}
+		this.copyCollisionBindGroup.bindGroup = null;
+		this.copyCollisionBindGroup.depthView = null;
+		this.particleCollisionBindGroups[0].bindGroup = null;
+		this.particleCollisionBindGroups[1].bindGroup = null;
+		this.bumpGeneration();
+		this.liveRibbons.active = false;
+		this.liveRibbons.bucketCount = 0;
+	}
+
 	dispose(): void {
 		if (this.disposed) {
 			return;
@@ -1205,6 +2086,15 @@ export class TimelineFXWebGPURenderer {
 		this.releaseBuffer(this.graphLookups);
 		this.releaseBuffer(this.particlePool);
 		this.releaseBuffer(this.particleUpload);
+		this.releaseBuffer(this.collisionDepthBuffer);
+		if (this.collisionUniformBuffer) {
+			this.collisionUniformBuffer.destroy();
+			this.collisionUniformBuffer = null;
+		}
+		if (this.collisionCopyUniformBuffer) {
+			this.collisionCopyUniformBuffer.destroy();
+			this.collisionCopyUniformBuffer = null;
+		}
 		this.releaseBuffer(this.bakedImageData);
 		this.releaseBuffer(this.bakedEmitterProperties);
 		this.releaseBuffer(this.bakedSprites);
@@ -1226,8 +2116,31 @@ export class TimelineFXWebGPURenderer {
 			this.bakedColorRamps = null;
 			this.bakedColorRampsView = null;
 		}
-		this.atlas.dispose();
-		this.pipelineSets.clear();
-		this.shaderModules.clear();
+		if (this.quarterColorTexture) {
+			this.quarterColorTexture.destroy();
+			this.quarterColorTexture = null;
+			this.quarterColorView = null;
+		}
+		if (this.quarterDepthTexture) {
+			this.quarterDepthTexture.destroy();
+			this.quarterDepthTexture = null;
+			this.quarterDepthView = null;
+		}
+		if (this.softDownsampleUniformBuffer) {
+			this.softDownsampleUniformBuffer.destroy();
+			this.softDownsampleUniformBuffer = null;
+		}
+		if (this.softUpsampleUniformBuffer) {
+			this.softUpsampleUniformBuffer.destroy();
+			this.softUpsampleUniformBuffer = null;
+		}
+		if (this.ownsAtlas) {
+			this.atlas.dispose();
+		}
+		if (this.ownsPipelines) {
+			this.pipelineSets.clear();
+			this.softPipelineSets.clear();
+			this.shaderModules.clear();
+		}
 	}
 }

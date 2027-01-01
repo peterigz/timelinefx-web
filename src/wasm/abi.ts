@@ -107,6 +107,7 @@ export interface TimelineFXWasmModule {
 	_tfx_web_GetEffectApproximateBounds(libraryId: number, pathPtr: number, outMinMaxPtr: number): number;
 	_tfx_web_GetLayerCount(libraryId: number): number;
 	_tfx_web_GetLayerFlags(libraryId: number, layer: number): number;
+	_tfx_web_GetLayerName(libraryId: number, layer: number): number;
 
 	_tfx_web_CreateStage(maxParticles: number, gpuParticleCapacity: number, maxEffects: number, maxRibbonSegments: number, autoOrderEffects: number): number;
 	_tfx_web_FreeStage(stageId: number): void;
@@ -117,6 +118,9 @@ export interface TimelineFXWasmModule {
 	_tfx_web_GetStageInterpolation(stageId: number, alpha: number, tickLength: number): number;
 	_tfx_web_ClearStage(stageId: number, freeParticleBanks: number): void;
 	_tfx_web_SoftExpireAll(stageId: number): void;
+	_tfx_web_GetRibbonCount(stageId: number): number;
+	_tfx_web_SetStageGlobalForcesEnabled(stageId: number, enabled: number): void;
+	_tfx_web_GetStageGlobalForcesEnabled(stageId: number): number;
 	_tfx_web_GetStageDiagnosticsPointer(stageId: number): number;
 	_tfx_web_DescribeStage(stageId: number, bufferPtr: number, bufferSize: number): number;
 
@@ -125,6 +129,7 @@ export interface TimelineFXWasmModule {
 	_tfx_web_SetTemplateWarmupTime(templateId: number, milliseconds: number): void;
 	_tfx_web_SetTemplateGPUCapacityForLocations(templateId: number, locationCount: number): number;
 	_tfx_web_GetTemplateGPUPoolSlots(templateId: number): number;
+	_tfx_web_EffectTemplateSpawnsAtUserLocations(templateId: number): number;
 	_tfx_web_GetEffectLifetime(templateId: number): number;
 	_tfx_web_GetBookmarkIndex(templateId: number, namePtr: number): number;
 
@@ -134,6 +139,11 @@ export interface TimelineFXWasmModule {
 	_tfx_web_SetEffectRotation(stageId: number, effectId: number, x: number, y: number, z: number, w: number): void;
 	_tfx_web_SetEffectDirection(stageId: number, effectId: number, dx: number, dy: number, dz: number, face: number): void;
 	_tfx_web_PointEffectAt(stageId: number, effectId: number, x: number, y: number, z: number, face: number): void;
+	_tfx_web_SetEffectEndpoints(stageId: number, effectId: number, sx: number, sy: number, sz: number, ex: number, ey: number, ez: number): void;
+	_tfx_web_TeleportEffectEndpoints(stageId: number, effectId: number, sx: number, sy: number, sz: number, ex: number, ey: number, ez: number): void;
+	_tfx_web_ClearEffectEndpoints(stageId: number, effectId: number): void;
+	_tfx_web_SetEffectAmountMultiplier(stageId: number, effectId: number, amount: number): void;
+	_tfx_web_SetEffectGPUKey(stageId: number, effectId: number, key: number): void;
 	_tfx_web_SetEffectOverallScale(stageId: number, effectId: number, scale: number): void;
 	_tfx_web_SetEffectHue(stageId: number, effectId: number, degrees: number): void;
 	_tfx_web_SetEffectSortKey(stageId: number, effectId: number, sortKey: number): void;
@@ -141,9 +151,13 @@ export interface TimelineFXWasmModule {
 	_tfx_web_SoftExpireEffect(stageId: number, effectId: number): void;
 	_tfx_web_HardExpireEffect(stageId: number, effectId: number): void;
 	_tfx_web_IsEffectActive(stageId: number, effectId: number): number;
+	_tfx_web_IsEffectExpired(stageId: number, effectId: number): number;
 	_tfx_web_IsBookmarkCrossed(stageId: number, effectId: number, bookmarkIndex: number): number;
 
 	_tfx_web_AddSpawnLocation(stageId: number, effectId: number, x: number, y: number, z: number, flags: number): bigint;
+	_tfx_web_AddSpawnLocationEndpoints(stageId: number, effectId: number, sx: number, sy: number, sz: number, ex: number, ey: number, ez: number, flags: number): bigint;
+	_tfx_web_SetSpawnLocationEndpoints(stageId: number, locationId: bigint, sx: number, sy: number, sz: number, ex: number, ey: number, ez: number): void;
+	_tfx_web_TeleportSpawnLocationEndpoints(stageId: number, locationId: bigint, sx: number, sy: number, sz: number, ex: number, ey: number, ez: number): void;
 	_tfx_web_UpdateSpawnLocation(stageId: number, locationId: bigint, x: number, y: number, z: number): void;
 	_tfx_web_TeleportSpawnLocation(stageId: number, locationId: bigint, x: number, y: number, z: number): void;
 	_tfx_web_SetSpawnLocationRotation(stageId: number, locationId: bigint, x: number, y: number, z: number, w: number): void;
@@ -154,6 +168,7 @@ export interface TimelineFXWasmModule {
 	_tfx_web_SoftExpireSpawnLocation(stageId: number, locationId: bigint, milliseconds: number): void;
 	_tfx_web_RemoveSpawnLocation(stageId: number, locationId: bigint): void;
 	_tfx_web_IsSpawnLocationValid(stageId: number, locationId: bigint): number;
+	_tfx_web_IsSpawnLocationSpawning(stageId: number, locationId: bigint): number;
 
 	_tfx_web_AddGlobalForce(stageId: number, paramsPtr: number): number;
 	_tfx_web_UpdateGlobalForce(stageId: number, forceId: number, paramsPtr: number): void;
@@ -333,6 +348,7 @@ export interface StageFrameSnapshot {
 	gpuUploadBytes: number;
 	gpuPushConstantsPtr: number;
 	gpuDispatchSlotCountsPtr: number;
+	gpuDispatchKeysPtr: number;
 	gpuDispatchCount: number;
 	hasRibbons: boolean;
 	ribbonSegmentsPtr: number;
@@ -389,6 +405,7 @@ export function readStageFrameSnapshot(mod: TimelineFXWasmModule, ptr: number, o
 	out.ribbonIndexBytes = u32[b + 36];
 	out.ribbonBucketsPtr = u32[b + 37];
 	out.ribbonBucketCount = u32[b + 38];
+	out.gpuDispatchKeysPtr = u32[b + 39];
 	return out;
 }
 
@@ -421,6 +438,7 @@ export function createEmptyStageFrameSnapshot(): StageFrameSnapshot {
 		gpuUploadBytes: 0,
 		gpuPushConstantsPtr: 0,
 		gpuDispatchSlotCountsPtr: 0,
+		gpuDispatchKeysPtr: 0,
 		gpuDispatchCount: 0,
 		hasRibbons: false,
 		ribbonSegmentsPtr: 0,

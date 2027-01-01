@@ -81,6 +81,10 @@ export class TimelineFXTemplate implements TimelineFXTemplateHandle {
 		return this.mod._tfx_web_GetTemplateGPUPoolSlots(this.templateId);
 	}
 
+	get spawnsAtUserLocations(): boolean {
+		return this.mod._tfx_web_EffectTemplateSpawnsAtUserLocations(this.templateId) !== 0;
+	}
+
 	getLifetime(): number {
 		return this.mod._tfx_web_GetEffectLifetime(this.templateId);
 	}
@@ -156,6 +160,11 @@ export class TimelineFXLibrary {
 
 	getLayerFlags(layer: number): number {
 		return this.mod._tfx_web_GetLayerFlags(this.handleId, layer);
+	}
+
+	getLayerName(layer: number): string {
+		const ptr = this.mod._tfx_web_GetLayerName(this.handleId, layer);
+		return ptr ? this.mod.UTF8ToString(ptr) : "";
 	}
 
 	getEffectApproximateBounds(effectPath: string): ApproximateBounds | null {

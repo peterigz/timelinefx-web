@@ -1,6 +1,6 @@
 import { TFX_SPAWN_LOCATION_FLAGS, type TimelineFXWasmModule } from "../wasm/abi.js";
 import { effectFaceToInt } from "./TimelineFXEffect.js";
-import type { EffectFace, SpawnLocationMultipliers, SpawnLocationOptions } from "./types.js";
+import type { EffectFace, SpawnLocationMultipliers, SpawnLocationOptions, Vec3Tuple } from "./types.js";
 
 export class TimelineFXSpawnLocation {
 	readonly stageId: number;
@@ -17,6 +17,10 @@ export class TimelineFXSpawnLocation {
 		return this.locationId !== 0n && this.mod._tfx_web_IsSpawnLocationValid(this.stageId, this.locationId) !== 0;
 	}
 
+	get isSpawning(): boolean {
+		return this.locationId !== 0n && this.mod._tfx_web_IsSpawnLocationSpawning(this.stageId, this.locationId) !== 0;
+	}
+
 	setPosition(x: number, y: number, z: number): this {
 		this.mod._tfx_web_UpdateSpawnLocation(this.stageId, this.locationId, x, y, z);
 		return this;
@@ -24,6 +28,16 @@ export class TimelineFXSpawnLocation {
 
 	teleport(x: number, y: number, z: number): this {
 		this.mod._tfx_web_TeleportSpawnLocation(this.stageId, this.locationId, x, y, z);
+		return this;
+	}
+
+	setEndpoints(start: Vec3Tuple, end: Vec3Tuple): this {
+		this.mod._tfx_web_SetSpawnLocationEndpoints(this.stageId, this.locationId, start[0], start[1], start[2], end[0], end[1], end[2]);
+		return this;
+	}
+
+	teleportEndpoints(start: Vec3Tuple, end: Vec3Tuple): this {
+		this.mod._tfx_web_TeleportSpawnLocationEndpoints(this.stageId, this.locationId, start[0], start[1], start[2], end[0], end[1], end[2]);
 		return this;
 	}
 
@@ -92,6 +106,31 @@ export class TimelineFXSpawnPool {
 		if (options.transient) flags |= TFX_SPAWN_LOCATION_FLAGS.TRANSIENT;
 		const id = this.mod._tfx_web_AddSpawnLocation(this.stageId, this.effectId, x, y, z, flags);
 		return new TimelineFXSpawnLocation(this.mod, this.stageId, id);
+	}
+
+	addEndpoints(start: Vec3Tuple, end: Vec3Tuple, options: SpawnLocationOptions = {}): TimelineFXSpawnLocation {
+		let flags = TFX_SPAWN_LOCATION_FLAGS.NONE;
+		if (options.noAutoRemove) flags |= TFX_SPAWN_LOCATION_FLAGS.NO_AUTO_REMOVE;
+		if (options.expireEffect) flags |= TFX_SPAWN_LOCATION_FLAGS.EXPIRE_EFFECT;
+		if (options.transient) flags |= TFX_SPAWN_LOCATION_FLAGS.TRANSIENT;
+		const id = this.mod._tfx_web_AddSpawnLocationEndpoints(
+			this.stageId,
+			this.effectId,
+			start[0], start[1], start[2],
+			end[0], end[1], end[2],
+			flags
+		);
+		return new TimelineFXSpawnLocation(this.mod, this.stageId, id);
+	}
+
+	setAmountMultiplier(amount: number): this {
+		this.mod._tfx_web_SetEffectAmountMultiplier(this.stageId, this.effectId, amount);
+		return this;
+	}
+
+	setGPUKey(key: number): this {
+		this.mod._tfx_web_SetEffectGPUKey(this.stageId, this.effectId, key >>> 0);
+		return this;
 	}
 
 	setHue(degrees: number): this {

@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='12' fill='%23f43f5e'/></svg>">
+	<title>TimelineFX FPS Showcase — Three.js WebGPU</title>
+	<style>
+		* { box-sizing: border-box; margin: 0; padding: 0; }
+		html, body {
+			width: 100%;
+			height: 100%;
+			overflow: hidden;
+			background: #060912;
+			color: #e8eef8;
+			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+			-webkit-font-smoothing: antialiased;
+			user-select: none;
+		}
+		#app {
+			position: fixed;
+			inset: 0;
+		}
+		canvas {
+			display: block;
+			width: 100%;
+			height: 100%;
+			cursor: crosshair;
+		}
+		#crosshair {
+			position: fixed;
+			left: 50%;
+			top: 50%;
+			transform: translate(-50%, -50%);
+			pointer-events: none;
+			z-index: 12;
+			image-rendering: pixelated;
+			opacity: 0.28;
+			transition: opacity 0.15s ease;
+		}
+		.hud-corner {
+			position: fixed;
+			top: 14px;
+			left: 14px;
+			right: 14px;
+			display: flex;
+			align-items: flex-start;
+			justify-content: space-between;
+			gap: 12px;
+			pointer-events: none;
+			z-index: 15;
+		}
+		.panel {
+			pointer-events: auto;
+			background: rgba(10, 14, 24, 0.76);
+			border: 1px solid rgba(255, 255, 255, 0.12);
+			border-radius: 10px;
+			padding: 10px 14px;
+			backdrop-filter: blur(10px);
+			box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+			font-size: 12px;
+			line-height: 1.5;
+		}
+		.title-row {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			font-weight: 600;
+			font-size: 13px;
+			margin-bottom: 4px;
+		}
+		.badge {
+			font-size: 10px;
+			font-weight: 600;
+			padding: 1px 6px;
+			border-radius: 999px;
+			background: rgba(244, 63, 94, 0.2);
+			border: 1px solid rgba(244, 63, 94, 0.45);
+			color: #fda4af;
+		}
+		.kv-grid {
+			display: grid;
+			grid-template-columns: auto auto;
+			gap: 1px 12px;
+			font-size: 11.5px;
+		}
+		.kv-label { color: #94a3b8; }
+		.kv-val { color: #f1f5f9; font-weight: 500; }
+		.stats-line {
+			margin-top: 5px;
+			padding-top: 5px;
+			border-top: 1px solid rgba(255, 255, 255, 0.08);
+			color: #94a3b8;
+			font-size: 11px;
+			font-variant-numeric: tabular-nums;
+		}
+		.quick-panel {
+			display: flex;
+			flex-direction: column;
+			gap: 6px;
+			align-items: flex-end;
+		}
+		.chip-row {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 5px;
+			justify-content: flex-end;
+		}
+		.chip {
+			background: rgba(30, 41, 59, 0.7);
+			border: 1px solid rgba(255, 255, 255, 0.14);
+			color: #cbd5e1;
+			border-radius: 6px;
+			padding: 3px 8px;
+			font-size: 11px;
+			font-weight: 500;
+			cursor: pointer;
+			transition: background 0.12s ease, border-color 0.12s ease;
+		}
+		.chip:hover { background: rgba(51, 65, 85, 0.85); }
+		.chip.active {
+			background: rgba(59, 130, 246, 0.28);
+			border-color: rgba(96, 165, 250, 0.65);
+			color: #e0f2fe;
+		}
+		.back-link {
+			color: #93c5fd;
+			text-decoration: none;
+			font-size: 11px;
+		}
+		.back-link:hover { text-decoration: underline; }
+		#center-overlay {
+			position: fixed;
+			inset: 0;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			padding: 20px;
+			background: rgba(4, 7, 14, 0.45);
+			z-index: 20;
+		}
+		.overlay-card {
+			max-width: 480px;
+			width: 100%;
+			background: rgba(11, 16, 28, 0.88);
+			border: 1px solid rgba(255, 255, 255, 0.14);
+			border-radius: 14px;
+			padding: 22px 24px;
+			backdrop-filter: blur(12px);
+			text-align: center;
+			box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+		}
+		.overlay-card h1 {
+			font-size: 19px;
+			font-weight: 600;
+			margin-bottom: 8px;
+		}
+		.overlay-card p {
+			color: #cbd5e1;
+			font-size: 13px;
+			line-height: 1.55;
+			margin-bottom: 16px;
+		}
+		.primary-btn {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			background: linear-gradient(135deg, #2563eb, #3b82f6);
+			border: 1px solid rgba(147, 197, 253, 0.5);
+			color: #fff;
+			font-size: 13.5px;
+			font-weight: 600;
+			border-radius: 8px;
+			padding: 9px 22px;
+			cursor: pointer;
+			margin-bottom: 14px;
+			box-shadow: 0 6px 20px rgba(37, 99, 235, 0.35);
+		}
+		.primary-btn:hover { filter: brightness(1.08); }
+		.controls-grid {
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+			gap: 4px 14px;
+			text-align: left;
+			font-size: 11.5px;
+			color: #94a3b8;
+			padding-top: 12px;
+			border-top: 1px solid rgba(255, 255, 255, 0.09);
+		}
+		.controls-grid b { color: #e2e8f0; font-weight: 600; }
+		#fallback {
+			position: fixed;
+			inset: 0;
+			display: none;
+			align-items: center;
+			justify-content: center;
+			padding: 28px;
+			text-align: center;
+			background: radial-gradient(circle at center, #141c2e 0%, #090c12 100%);
+			z-index: 50;
+		}
+		.fallback-card {
+			max-width: 520px;
+			background: rgba(15, 23, 42, 0.92);
+			border: 1px solid rgba(255, 255, 255, 0.14);
+			border-radius: 14px;
+			padding: 24px 28px;
+			line-height: 1.6;
+		}
+		.fallback-card h2 { font-size: 18px; margin-bottom: 10px; }
+		.fallback-card p { color: #cbd5e1; font-size: 14px; }
+	</style>
+</head>
+<body>
+	<div id="app"></div>
+	<img id="crosshair" src="./assets/images/crosshairs.png" alt="">
+
+	<div class="hud-corner">
+		<div class="panel">
+			<div class="title-row">
+				<span>TimelineFX FPS Arena</span>
+				<span class="badge">22 Effects · WebGPU</span>
+			</div>
+			<div class="kv-grid">
+				<span class="kv-label">Weapon</span><span class="kv-val" id="hud-weapon">Machine Gun</span>
+				<span class="kv-label">Weather</span><span class="kv-val" id="hud-area">Ash</span>
+				<span class="kv-label">Drones</span><span class="kv-val" id="hud-drones">0 active · 0 kills</span>
+				<span class="kv-label">Audio</span><span class="kv-val" id="hud-audio">5%</span>
+			</div>
+			<div class="stats-line" id="hud-stats">Initialising...</div>
+		</div>
+
+		<div class="panel quick-panel">
+			<div class="chip-row" id="quick-weapons"></div>
+			<div class="chip-row" id="quick-areas"></div>
+			<div class="chip-row">
+				<button type="button" class="chip active" id="quick-tonemap">N Tone: Filmic Bloom</button>
+				<button type="button" class="chip active" id="quick-bloom">B Bloom: On</button>
+				<button type="button" class="chip active" id="quick-soft">V Soft: On</button>
+				<button type="button" class="chip active" id="quick-collision">C Collide: On</button>
+				<button type="button" class="chip active" id="quick-drones">T Drones: On</button>
+				<button type="button" class="chip active" id="quick-mute">M Audio: 5%</button>
+				<a class="back-link" href="../">&larr; Main Showcase</a>
+			</div>
+		</div>
+	</div>
+
+	<div id="center-overlay">
+		<div class="overlay-card">
+			<h1 id="overlay-title">Loading Arena...</h1>
+			<p id="overlay-subtitle">Initialising WebGPU &amp; WASM SIMD128...</p>
+			<button type="button" class="primary-btn" id="overlay-action" style="display: none;">Click to Play</button>
+			<div class="controls-grid">
+				<span><b>WASD</b> Move · <b>Space</b> Jump</span>
+				<span><b>Mouse</b> Look · <b>Click</b> Fire</span>
+				<span><b>1–4 / Wheel</b> Weapons</span>
+				<span><b>5–8 / E</b> Weather Effects</span>
+				<span><b>T</b> Drones · <b>N</b> Tone Map</span>
+				<span><b>B</b> Bloom · <b>V</b> Soft · <b>C</b> Collide</span>
+				<span><b>M</b> Mute · <b>- / =</b> Volume</span>
+				<span><b>P</b> Pause · <b>Esc</b> Unlock</span>
+			</div>
+		</div>
+	</div>
+
+	<div id="fallback">
+		<div class="fallback-card">
+			<h2>WebGPU Unavailable</h2>
+			<p id="fallback-text">TimelineFX requires a browser with WebGPU enabled (Chrome, Edge, Firefox, or Safari).</p>
+		</div>
+	</div>
+
+	<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

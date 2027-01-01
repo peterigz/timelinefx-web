@@ -1,5 +1,5 @@
 import { TFX_EFFECT_FACE, type TimelineFXWasmModule } from "../wasm/abi.js";
-import type { EffectFace } from "./types.js";
+import type { EffectFace, Vec3Tuple } from "./types.js";
 
 export function effectFaceToInt(face: EffectFace = "up"): number {
 	switch (face) {
@@ -31,6 +31,10 @@ export class TimelineFXEffect {
 		return this.effectId !== 0 && this.mod._tfx_web_IsEffectActive(this.stageId, this.effectId) !== 0;
 	}
 
+	get isExpired(): boolean {
+		return this.effectId === 0 || this.mod._tfx_web_IsEffectExpired(this.stageId, this.effectId) !== 0;
+	}
+
 	setPosition(x: number, y: number, z: number): this {
 		this.mod._tfx_web_SetEffectPosition(this.stageId, this.effectId, x, y, z);
 		return this;
@@ -58,6 +62,31 @@ export class TimelineFXEffect {
 
 	pointAt(x: number, y: number, z: number, face: EffectFace = "up"): this {
 		this.mod._tfx_web_PointEffectAt(this.stageId, this.effectId, x, y, z, effectFaceToInt(face));
+		return this;
+	}
+
+	setEndpoints(start: Vec3Tuple, end: Vec3Tuple): this {
+		this.mod._tfx_web_SetEffectEndpoints(this.stageId, this.effectId, start[0], start[1], start[2], end[0], end[1], end[2]);
+		return this;
+	}
+
+	teleportEndpoints(start: Vec3Tuple, end: Vec3Tuple): this {
+		this.mod._tfx_web_TeleportEffectEndpoints(this.stageId, this.effectId, start[0], start[1], start[2], end[0], end[1], end[2]);
+		return this;
+	}
+
+	clearEndpoints(): this {
+		this.mod._tfx_web_ClearEffectEndpoints(this.stageId, this.effectId);
+		return this;
+	}
+
+	setAmountMultiplier(amount: number): this {
+		this.mod._tfx_web_SetEffectAmountMultiplier(this.stageId, this.effectId, amount);
+		return this;
+	}
+
+	setGPUKey(key: number): this {
+		this.mod._tfx_web_SetEffectGPUKey(this.stageId, this.effectId, key >>> 0);
 		return this;
 	}
 
